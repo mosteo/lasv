@@ -1,0 +1,6 @@
+# Paper drafts and plans (abstract, roadmap, shoring-up checklist):
+# unpublished work, encrypted at rest with git-crypt to the GPG key(s)
+# under .git-crypt/. A clone that never ran `git-crypt unlock` sees
+# ciphertext here. Verify after touching this: `git check-attr filter
+# -- <path>` must say `filter: git-crypt` before trusting a commit.
+paper/** filter=git-crypt diff=git-crypt
