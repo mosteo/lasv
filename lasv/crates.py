@@ -9,6 +9,20 @@ from lasv import releases
 from lasv import colors
 
 
+def origin_is_binary(origin: object) -> bool:
+    """
+    True if the release origin declares a binary archive anywhere, also
+    inside case(os)/case(host-arch) alternatives.
+    """
+    if isinstance(origin, dict):
+        if origin.get('binary') is True:
+            return True
+        return any(origin_is_binary(v) for v in origin.values())
+    if isinstance(origin, list):
+        return any(origin_is_binary(v) for v in origin)
+    return False
+
+
 def list_crate(context: 'LasvContext', crate_name: str) -> None:
     """
     Retrieve information about a single crate using 'alr show' and add it to context.
@@ -36,11 +50,7 @@ def list_crate(context: 'LasvContext', crate_name: str) -> None:
         )
         show_info = json.loads(show_result.stdout)
 
-        origins = show_info.get('origin', [])
-        for origin in origins:
-            if 'case(' in origin:
-                is_binary = True
-                break
+        is_binary = origin_is_binary(show_info.get('origin'))
 
         # Add the 'version' field under the crate name, as 'last_version'
         crate_entry['last_version'] = show_info.get('version')

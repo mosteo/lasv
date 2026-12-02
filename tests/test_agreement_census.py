@@ -67,3 +67,11 @@ def test_census_reports_missing_release(tmp_path, monkeypatch):
                         lambda crate, version: str(tmp_path / version))
     row = census.census_pair("c", "1.0.0", "1.1.0", BumpType.MINOR)
     assert row["missing"] == "1.0.0 1.1.0"
+
+
+def test_origin_is_binary():
+    from lasv.crates import origin_is_binary  # pylint: disable=C0415
+    assert origin_is_binary({"case(os)": {"linux": {"binary": True}}})
+    assert origin_is_binary({"binary": True, "url": "x"})
+    assert not origin_is_binary({"case(os)": {"linux": {"url": "src"}}})
+    assert not origin_is_binary("git+https://x@abc")
