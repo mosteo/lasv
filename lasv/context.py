@@ -9,6 +9,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from enum import Enum
 
@@ -18,6 +19,12 @@ from tqdm import tqdm
 
 from lasv import prompts
 from lasv.llm import Endpoint, LlmUsage
+
+
+# PyYAML's C implementation, when present, is ~5x faster on large files
+YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+CHECKPOINT_SECONDS = 60
 
 
 class CostLimitReached(Exception):
@@ -163,6 +170,7 @@ class LasvContext:
         self.endpoints: dict[str, Endpoint] = {}
         self.max_cost: float | None = None
         self.repetitions = 1
+        self._last_save = time.monotonic()
         self.detector = False
         self.hybrid = False
         self.max_unknown_costs = 3
@@ -211,7 +219,7 @@ class LasvContext:
         if os.path.exists(self.filename):
             print(f"Loading context from {self.filename}...")
             with open(self.filename, "r", encoding="utf-8") as f:
-                loaded = yaml.safe_load(f)
+                loaded = yaml.load(f, Loader=YAML_LOADER)
                 self.data = loaded if loaded else {}
 
         if 'crates' not in self.data:
@@ -338,7 +346,7 @@ class LasvContext:
         self.ensure_release(crate, version)
         self.data['crates'][crate]['releases'][version][
             'retrieve_error'] = message
-        self.save()
+        self.checkpoint()
 
     def clear_retrieve_failure(self, crate: str, version: str) -> None:
         """Forget a past download failure once the release is on disk."""
@@ -346,7 +354,7 @@ class LasvContext:
                    .get('releases', {}).get(version))
         if isinstance(release, dict) and 'retrieve_error' in release:
             del release['retrieve_error']
-            self.save()
+            self.checkpoint()
 
     def retrieve_failures(self) -> list[tuple[str, str, str]]:
         """All recorded download failures as (crate, version, message)."""
@@ -367,7 +375,7 @@ class LasvContext:
                 for release in crate_data['releases'].values():
                     if 'diagnosis' in release:
                         del release['diagnosis']
-                self.save()
+                self.checkpoint()
 
     def ensure_release(self, crate: str, version: str) -> None:
         """Ensure a release entry exists (without diagnosis)."""
@@ -379,7 +387,7 @@ class LasvContext:
             self.data['crates'][crate]['releases'] = {}
         if version not in self.data['crates'][crate]['releases']:
             self.data['crates'][crate]['releases'][version] = {}
-            self.save()
+            self.checkpoint()
 
     def start_diagnosis(
         self, crate: str, version: str, analyzer: str,
@@ -404,7 +412,7 @@ class LasvContext:
             # The latest pairing; each analyzer keeps its own in 'run'
             rel_data['diagnosis']['from_version'] = from_version
         rel_data['diagnosis'][analyzer] = diag_data
-        self.save()
+        self.checkpoint()
 
     def record_query(
         self, crate: str, version: str, analyzer: str, spec: str,
@@ -442,7 +450,7 @@ class LasvContext:
         diag['llm_chars'] = diag['llm_spec_chars'] + diag['llm_system_chars']
         if usage.cost is not None:
             diag['llm_cost'] = diag.get('llm_cost', 0.0) + usage.cost
-        self.save()
+        self.checkpoint()
         return diag.get('llm_cost')
 
     def check_budget(self) -> None:
@@ -567,7 +575,7 @@ class LasvContext:
                 del diag['noncompliance']
             print(f"      [{analyzer}: COMPLIANT (strict)]")
 
-        self.save()
+        self.checkpoint()
 
     def finish_diagnosis_with_error(
         self, crate: str, curr_version: str, analyzer: str, error_message: str
@@ -582,7 +590,18 @@ class LasvContext:
         diag['compliant'] = Compliance.ERROR.value
         diag['error_message'] = error_message
         print(f"      [{analyzer}: ERROR] {error_message}")
-        self.save()
+        self.checkpoint()
+
+    def checkpoint(self) -> None:
+        """
+        Save if the last save is older than CHECKPOINT_SECONDS. Rewriting
+        a multi-megabyte file after every step dominated run time; the
+        final save happens at exit (see lasv_main), and an interruption
+        loses at most one interval of work, whose unfinished diagnoses
+        are redone by the next run.
+        """
+        if time.monotonic() - self._last_save >= CHECKPOINT_SECONDS:
+            self.save()
 
     def save(self) -> None:
         """
@@ -592,7 +611,8 @@ class LasvContext:
         """
         tmp_filename = self.filename + ".tmp"
         with open(tmp_filename, "w", encoding="utf-8") as f:
-            yaml.safe_dump(self.data, f)
+            yaml.dump(self.data, f, Dumper=YAML_DUMPER)
+        self._last_save = time.monotonic()
         if os.path.exists(self.filename):
             shutil.copy2(self.filename, self.filename + ".old")
         os.replace(tmp_filename, self.filename)

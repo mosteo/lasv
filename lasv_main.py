@@ -14,9 +14,10 @@ Input arguments: optional crate name to process only that crate.
 """
 
 
+import argparse
+import atexit
 import os
 import sys
-import argparse
 
 from lasv import agreement
 from lasv import census
@@ -118,6 +119,9 @@ def lasv_main() -> None:
         print(f"Error: {e}")
         sys.exit(1)
     context.load()
+    # Final save whatever happens (normal end, error, Ctrl-C); in-run
+    # saves are throttled checkpoints
+    atexit.register(context.save)
     context.load_config()
 
     if args.agreement:

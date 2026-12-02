@@ -29,7 +29,7 @@ except ImportError:
     print("Please install it with: pip install PyQt6")
     sys.exit(1)
 
-from lasv.context import LasvContext
+from lasv.context import ContextLocked, LasvContext
 from lasv import releases
 
 
@@ -1292,11 +1292,20 @@ class MainWindow(QMainWindow):
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             context = LasvContext()
-            context.load()
-            context.load_config()
-            success = releases.analyze_release_with_model(
-                context, crate, version, model_name, redo=True
-            )
+            try:
+                context.lock()
+            except ContextLocked as e:
+                QMessageBox.warning(self, "Analyze with model", str(e))
+                return
+            try:
+                context.load()
+                context.load_config()
+                success = releases.analyze_release_with_model(
+                    context, crate, version, model_name, redo=True
+                )
+                context.save()
+            finally:
+                context.unlock()
         finally:
             QApplication.restoreOverrideCursor()
 

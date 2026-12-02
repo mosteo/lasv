@@ -235,7 +235,7 @@ def compare_specs(
         if old.collisions or new.collisions:
             diagnosis["spec_collisions"] = (len(old.collisions)
                                             + len(new.collisions))
-        context.save()
+        context.checkpoint()
 
 
 def retrieve(context: LasvContext, crate: str, version: str) -> bool:
