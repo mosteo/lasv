@@ -85,7 +85,7 @@ Audit findings (paper/plan/code-audit.md):
 - [x] Detector coverage in --census --detector (RQ1 numbers)
 - [x] --hybrid: detector first, model only on its residue (analyzer
       model(prompt)+lal), so hybrid cost and verdicts are measured (RQ3)
-- [ ] Update the paper's detector rules table: parameter type changes
+- [x] Update the paper's detector rules table: parameter type changes
       abstain (subtypes may be compatible); arity, mode-from-in and
       parameter renames are the MAJOR profile rules
 - [ ] Witnesses for flagged violations
