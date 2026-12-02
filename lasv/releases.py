@@ -228,6 +228,8 @@ def compare_specs(
             SpecStatus.TOO_LARGE.value, 0)
         diagnosis["specs_suspect"] = counts.get(
             SpecStatus.SUSPECT.value, 0)
+        diagnosis["specs_abstained"] = counts.get(
+            SpecStatus.ABSTAINED.value, 0)
         diagnosis["spec_discovery"] = {"old": old.method,
                                        "new": new.method}
         if old.collisions or new.collisions:
@@ -442,6 +444,9 @@ def find_pairs(
             saved_model = context.model
             context.model = None
             run_diagnosis(context, crate, v1, v2, FILES_ANALYZER, redo)
+            if context.detector:
+                run_diagnosis(context, crate, v1, v2,
+                              specs_module.DETECTOR_ANALYZER, redo)
             context.model = saved_model
             if context.model:
                 for key in context.analyzer_keys():

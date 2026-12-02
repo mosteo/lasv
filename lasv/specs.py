@@ -13,6 +13,7 @@ from lasv import colors
 from lasv import prompts
 
 MAX_SPEC_BYTES = 64 * 1024
+DETECTOR_ANALYZER = "lal"   # the rule-based detector's analyzer key
 
 
 class SpecStatus(Enum):
@@ -26,6 +27,8 @@ class SpecStatus(Enum):
     TOO_LARGE = "too_large"      # changed, but above MAX_SPEC_BYTES
     SENT = "sent"                # changed, sent to the model
     SUSPECT = "suspect"          # sent, but the reply could not be parsed
+    RULED = "ruled"              # every difference ruled by the detector
+    ABSTAINED = "abstained"      # the detector abstained on something
 
 
 @dataclass
@@ -212,6 +215,34 @@ def number_lines(text: str) -> str:
                    enumerate(text.splitlines(keepends=True), 1))
 
 
+def _detect(context: LasvContext, crate: str, version: str, analyzer: str,
+            path1: str, path2: str, old_text: str,
+            new_text: str) -> SpecComparisonResult:
+    """Run the rule-based detector on a changed spec pair."""
+    # Imported here so that Libadalang is only needed for --detector
+    from lasv import detector  # pylint: disable=import-outside-toplevel
+    detection = detector.detect(old_text, new_text,
+                                os.path.basename(path2))
+    for change in detection.changes:
+        context.emit_change(crate, version, analyzer, ChangeInfo(
+            ChangeType.MAJOR if change.severity == "MAJOR"
+            else ChangeType.MINOR,
+            change.line, change.col, change.description, path2, path1,
+            change.entity, change.category))
+    has_major = any(c.severity == "MAJOR" for c in detection.changes)
+    has_minor = any(c.severity == "minor" for c in detection.changes)
+    if detection.abstained:
+        print(f"         Detector abstained on {_short_name(path2)}: "
+              f"{'; '.join(detection.abstained[:3])}")
+        diag = context.get_diagnosis(crate, version, analyzer)
+        if diag is not None:
+            diag.setdefault('abstentions', {})[
+                os.path.basename(path2)] = detection.abstained
+        return SpecComparisonResult(has_major, has_minor,
+                                    SpecStatus.ABSTAINED)
+    return SpecComparisonResult(has_major, has_minor, SpecStatus.RULED)
+
+
 def _short_name(path: str) -> str:
     """Parent folder and file name, for console output."""
     return os.path.join(os.path.basename(os.path.dirname(path)),
@@ -243,6 +274,10 @@ def compare_spec_content(
     if cosmetic_key(old_text) == cosmetic_key(new_text):
         print(f"         Cosmetic-only changes in {_short_name(path2)}")
         return SpecComparisonResult(False, False, SpecStatus.COSMETIC)
+
+    if analyzer == DETECTOR_ANALYZER:
+        return _detect(context, crate, version, analyzer, path1, path2,
+                       old_text, new_text)
 
     if not context.model:
         print(f"         Changed spec (not analyzed without a model) in "

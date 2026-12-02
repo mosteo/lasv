@@ -68,6 +68,12 @@ def lasv_main() -> None:
         help="Analyze all specs (else stop once contract confirmed/broken)."
     )
     parser.add_argument(
+        "--detector",
+        action="store_true",
+        help="Also run the rule-based Libadalang detector (analyzer "
+             "'lal'); needs the libadalang Python package."
+    )
+    parser.add_argument(
         "--repetitions",
         type=int,
         default=1,
@@ -135,6 +141,7 @@ def lasv_main() -> None:
     context.all_specs = args.all_specs
     context.max_cost = args.max_cost
     context.repetitions = max(1, args.repetitions)
+    context.detector = args.detector
 
     if args.crate:
         print(f"Processing only crate: {args.crate}")

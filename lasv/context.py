@@ -147,6 +147,7 @@ class LasvContext:
         self.endpoints: dict[str, Endpoint] = {}
         self.max_cost: float | None = None
         self.repetitions = 1
+        self.detector = False
         self.max_unknown_costs = 3
         self.run_cost = 0.0
         self.unknown_costs = 0
@@ -486,12 +487,13 @@ class LasvContext:
         decisive = (compliance == Compliance.NO or
                     (bump_type == BumpType.MAJOR and bool(major_changes)))
         unanalyzed = (diag.get('specs_too_large', 0)
-                      + diag.get('specs_suspect', 0))
+                      + diag.get('specs_suspect', 0)
+                      + diag.get('specs_abstained', 0))
         if unanalyzed and not decisive \
                 and compliance != Compliance.NOT_APPLICABLE:
             compliance = Compliance.INCOMPLETE
-            reason = (f"{unanalyzed} changed spec(s) not analyzed (too "
-                      "large or unparseable reply).")
+            reason = (f"{unanalyzed} changed spec(s) not decided (too "
+                      "large, unparseable reply or detector abstained).")
 
         diag['compliant'] = compliance.value
         if compliance == Compliance.NO:

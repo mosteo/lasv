@@ -165,3 +165,23 @@ def test_changed_previous_release_forces_redo(context):
     context.finish_diagnosis("c", "1.0.0", "2.0.0", "m")
     assert context.diagnosis_is_complete("c", "2.0.0", "m", "1.0.0")
     assert not context.diagnosis_is_complete("c", "2.0.0", "m", "1.5.0")
+
+
+def test_detector_analyzer_end_to_end(tmp_path, context, monkeypatch):
+    paths = {
+        "1.0.0": _release(tmp_path, "1.0.0", {
+            "c.ads": "package C is\n   procedure P (X : Integer);\n"
+                     "   procedure Q;\nend C;\n"}),
+        "1.1.0": _release(tmp_path, "1.1.0", {
+            "c.ads": "package C is\n   procedure P (X : in out Integer);"
+                     "\nend C;\n"}),
+    }
+    monkeypatch.setattr(releases, "get_release_path",
+                        lambda crate, version: paths[version])
+    assert releases.run_diagnosis(context, "c", "1.0.0", "1.1.0", "lal",
+                                  redo=False)
+    diag = context.get_diagnosis("c", "1.1.0", "lal")
+    assert diag["compliant"] == "no"
+    assert {c["category"] for c in diag["changes"]} == {
+        "parameter_mode", "declaration_removed"}
+    assert diag["spec_status_counts"] == {"ruled": 1}

@@ -77,8 +77,13 @@ Audit findings (paper/plan/code-audit.md):
 - [ ] Paper: "lax" is SemVer-compliant, never a violation (C7)
 - [ ] Pilot: pick frontier / cheap / open-weights model (models.md)
 - [ ] Main runs: minor+patch k=3, majors k=1
-- [ ] Rule-based detector (libadalang, sound rules + abstain), as
-      analyzer `lal`; coverage = RQ1 (roadmap Step 3)
+- [x] Rule-based detector (lasv/detector.py, libadalang), analyzer
+      `lal` with --detector: sound rules, abstains otherwise; abstentions
+      stored per spec (roadmap Step 3)
+- [ ] Detector coverage in --census (RQ1 numbers) and hybrid cost
+- [ ] Update the paper's detector rules table: parameter type changes
+      abstain (subtypes may be compatible); arity, mode-from-in and
+      parameter renames are the MAJOR profile rules
 - [ ] Witnesses for flagged violations
 - [ ] Accuracy
 - [ ] Repeatability

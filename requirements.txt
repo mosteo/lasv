@@ -1,6 +1,7 @@
 # Must be kept in alphabetical order (case insensitive)
 
 colorama
+libadalang  # --detector only (pip install --pre while 27.x is rc)
 PyQt6
 pytest
 pyyaml
