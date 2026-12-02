@@ -135,7 +135,7 @@ class ChangeInfo:
 class LasvContext:
     """Encapsulates lasv context data with load/save functionality."""
 
-    def __init__(self, filename="lasv.yaml"):
+    def __init__(self, filename: str = "lasv.yaml") -> None:
         self.filename = filename
         self.data = {}
         self.model: str | None = None
@@ -151,7 +151,7 @@ class LasvContext:
         self.run_cost = 0.0
         self.unknown_costs = 0
 
-    def load(self):
+    def load(self) -> dict:
         """Load context from YAML file."""
         if os.path.exists(self.filename):
             print(f"Loading context from {self.filename}...")
@@ -314,7 +314,7 @@ class LasvContext:
                 self.save()
 
     def ensure_release(self, crate: str, version: str) -> None:
-        """Ensure that a release entry exists in the context without diagnosis."""
+        """Ensure a release entry exists (without diagnosis)."""
         if 'crates' not in self.data:
             self.data['crates'] = {}
         if crate not in self.data['crates']:
@@ -326,7 +326,8 @@ class LasvContext:
             self.save()
 
     def start_diagnosis(
-        self, crate: str, version: str, analyzer: str, from_version: str | None = None
+        self, crate: str, version: str, analyzer: str,
+        from_version: str | None = None
     ) -> None:
         """Initialize diagnosis structure for a specific analyzer."""
         if 'crates' not in self.data:
@@ -427,11 +428,13 @@ class LasvContext:
             })
         return meta
 
-    def emit_change(self, crate: str, version: str, analyzer: str, change: ChangeInfo):
+    def emit_change(self, crate: str, version: str, analyzer: str,
+                    change: ChangeInfo) -> None:
         """
         Record a detected change.
         """
-        print(f"            {change.severity.value} ({change.line}, {change.col}): {change.description}")
+        print(f"            {change.severity.value} ({change.line}, "
+              f"{change.col}): {change.description}")
 
         # Ensure all required parent keys exist before storing anything new.
         # Up to release must already exist as it was created during fetching.
@@ -465,12 +468,16 @@ class LasvContext:
             v1 = semver.Version.parse(prev_version)
             v2 = semver.Version.parse(curr_version)
         except ValueError:
-            print(f"Non-semver version found: {prev_version} -> {curr_version}")
+            print(f"Non-semver version found: {prev_version} -> "
+                  f"{curr_version}")
             raise
 
-        diag = self.data['crates'][crate]['releases'][curr_version]['diagnosis'][analyzer]
-        major_changes = [c for c in diag['changes'] if c['severity'] == "MAJOR"]
-        minor_changes = [c for c in diag['changes'] if c['severity'] == "minor"]
+        diag = self.get_diagnosis(crate, curr_version, analyzer)
+        assert diag is not None
+        major_changes = [c for c in diag['changes']
+                         if c['severity'] == "MAJOR"]
+        minor_changes = [c for c in diag['changes']
+                         if c['severity'] == "minor"]
 
         bump_type = _detect_version_bump(v1, v2)
         compliance, reason = _calculate_compliance(
@@ -520,7 +527,7 @@ class LasvContext:
         print(f"      [{analyzer}: ERROR] {error_message}")
         self.save()
 
-    def save(self):
+    def save(self) -> None:
         """
         Save context to YAML atomically: write a temporary file, keep the
         previous version as .old, then replace. An interruption at any
@@ -541,7 +548,8 @@ def _detect_version_bump(v1: semver.Version, v2: semver.Version) -> BumpType:
     """
     is_major_bump = v2.major > v1.major
     is_minor_bump = v2.minor > v1.minor and v2.major == v1.major
-    is_patch_bump = v2.patch > v1.patch and v2.major == v1.major and v2.minor == v1.minor
+    is_patch_bump = (v2.patch > v1.patch and v2.major == v1.major
+                     and v2.minor == v1.minor)
 
     result = BumpType.NONE
 
@@ -572,7 +580,7 @@ def _calculate_compliance(
     analyzer: str
 ) -> tuple[Compliance, str]:
     """
-    Calculate compliance status based on version bump type and detected changes.
+    Calculate compliance from the version bump and the detected changes.
     Returns (compliance, reason).
     """
     compliance = Compliance.STRICT

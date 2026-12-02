@@ -25,7 +25,7 @@ from lasv.context import (
     CostLimitReached, LasvContext, normalize_model_name, fix_context_data)
 
 
-def lasv_main():
+def lasv_main() -> None:
     """
     Load context if it exists. Obtain from it the 'crates' list.
     If a crate name is given as argument, process only that crate.
@@ -50,7 +50,7 @@ def lasv_main():
     parser.add_argument(
         "--find-pairs",
         action="store_true",
-        help="Find release pairs to analyze without performing actual analysis."
+        help="Find release pairs and retrieve them, without analysis."
     )
     parser.add_argument(
         "--redo",

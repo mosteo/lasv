@@ -25,7 +25,7 @@ def origin_is_binary(origin: object) -> bool:
 
 def list_crate(context: 'LasvContext', crate_name: str) -> None:
     """
-    Retrieve information about a single crate using 'alr show' and add it to context.
+    Retrieve information about one crate with 'alr show' into the context.
 
     Args:
         context: The LasvContext to store the crate information in
@@ -78,7 +78,7 @@ def list_crate(context: 'LasvContext', crate_name: str) -> None:
     context.data['crates'][crate_name] = crate_entry
 
 
-def list_crates(context : 'LasvContext'):
+def list_crates(context: 'LasvContext') -> None:
     """
     Do nothing if context already contains a non-empty 'crates' list.
     Else list crates using `alr`, filter out binary crates, and store the
@@ -99,7 +99,8 @@ def list_crates(context : 'LasvContext'):
         crates_info = json.loads(result.stdout)
         print(f"Listed {len(crates_info)} crates using alr.")
 
-    except (subprocess.CalledProcessError, FileNotFoundError, json.JSONDecodeError) as e:
+    except (subprocess.CalledProcessError, FileNotFoundError,
+            json.JSONDecodeError) as e:
         print(f"Error listing crates: {e}")
         context.data['crates'] = {}
         return
@@ -119,7 +120,8 @@ def list_crates(context : 'LasvContext'):
         name: info for name, info in context.data['crates'].items()
         if not info.get('binary', False) and not info.get('external', False)
     }
-    print(f"Found {len(source_crates)} source crates out of {len(crates_info)}.")
+    print(f"Found {len(source_crates)} source crates out of "
+          f"{len(crates_info)}.")
 
 
 def process(
