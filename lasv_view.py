@@ -95,6 +95,8 @@ class TreeItemDelegate(QStyledItemDelegate):
                     tag_color = QColor(200, 150, 0)
                 elif status == "no":
                     tag_color = QColor(200, 0, 0)
+                elif status in ("incomplete", "n/a"):
+                    tag_color = QColor(128, 128, 128)
                 else:
                     super().paint(painter, option, index)
                     return
@@ -550,6 +552,8 @@ class LasvTreeModel(QAbstractItemModel):
                     return QColor(0, 180, 0)  # Green for strict compliance
                 elif compliant == "lax":
                     return QColor(200, 150, 0)  # Yellow-ish for lax
+                elif compliant in ("incomplete", "n/a"):
+                    return QColor(128, 128, 128)  # Gray: no verdict
                 else:  # "no"
                     return QColor(200, 0, 0)  # Red for non-compliant
             elif item.item_type == "noncompliance":
@@ -1289,6 +1293,7 @@ class MainWindow(QMainWindow):
         try:
             context = LasvContext()
             context.load()
+            context.load_config()
             success = releases.analyze_release_with_model(
                 context, crate, version, model_name, redo=True
             )

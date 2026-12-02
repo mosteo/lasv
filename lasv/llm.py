@@ -3,13 +3,24 @@ This module handles the querying of LLMs through the OpenRouter API.
 """
 
 import os
-import sys
 import json
 import time
-import requests
 from dataclasses import dataclass
+
+import requests
+
 from lasv import prompts
 from lasv import colors
+
+
+# HTTP statuses that retrying cannot fix (bad request, auth, credit,
+# forbidden, unknown model)
+NON_RETRYABLE = {400, 401, 402, 403, 404}
+REQUEST_TIMEOUT = 300  # seconds; reasoning models can be slow
+
+
+class LlmError(Exception):
+    """A model query failed for good (after any retries)."""
 
 
 @dataclass(frozen=True)
@@ -20,28 +31,30 @@ class LlmUsage:
     cost: float | None
 
 
+def _backoff(retry_count: int, base_delay: int = 1,
+             max_delay: int = 60) -> int:
+    """Exponential backoff delay in seconds for a given retry number."""
+    return min(base_delay * (2 ** retry_count), max_delay)
+
+
 def query_model(
-    model: str, spec1_content: str, spec2_content: str, prompt_name: str = "detailed"
+    model: str, spec1_content: str, spec2_content: str,
+    prompt_name: str,
 ) -> tuple[str, LlmUsage]:
     """
-    Query an LLM model through the OpenRouter API to compare two specs.
-    Implements exponential backoff retry for 4xx and 5xx errors.
-    Returns the response content and usage details.
+    Query a model through the OpenRouter API to compare two specs.
+    Retries transient failures with exponential backoff; raises LlmError
+    when the query cannot succeed. Returns the reply text and usage.
     """
     api_key = os.environ.get("OPENROUTER_API_KEY")
-
     prompt = prompts.INSTRUCTIONS[prompt_name]
     user_content = f"OLD:\n{spec1_content}\n\nNEW:\n{spec2_content}"
     sent_system_chars = len(prompt)
     sent_spec_chars = len(spec1_content) + len(spec2_content)
 
-    # Retry configuration
-    max_retries = 6  # Will give us: 1s, 2s, 4s, 8s, 16s, 32s, 60s (capped)
-    retry_count = 0
-    base_delay = 1  # Start with 1 second
-    max_delay = 60  # Maximum 1 minute backoff
-
-    while retry_count <= max_retries:
+    max_retries = 6
+    for retry_count in range(max_retries + 1):
+        last = retry_count == max_retries
         try:
             response = requests.post(
                 url="https://openrouter.ai/api/v1/chat/completions",
@@ -56,84 +69,56 @@ def query_model(
                         {"role": "user", "content": user_content}
                     ]
                 }),
-                timeout=30
+                timeout=REQUEST_TIMEOUT
             )
-
-            # Check status code first, before parsing response
-            if response.status_code != 200:
-                # Trigger HTTPError to reuse backoff logic
-                response.raise_for_status()
-
-            result = response.json()
-            if "choices" in result and result["choices"]:
-                usage = result.get("usage", {}) if isinstance(result, dict) else {}
-                total_cost = None
-                if isinstance(usage, dict):
-                    if "total_cost" in usage:
-                        total_cost = usage.get("total_cost")
-                    elif "cost" in usage:
-                        total_cost = usage.get("cost")
-                return (
-                    result["choices"][0]["message"]["content"],
-                    LlmUsage(
-                        spec_chars=sent_spec_chars,
-                        system_chars=sent_system_chars,
-                        cost=total_cost,
-                    ),
-                )
-
-            # Got a response but without expected structure - extract error code if available
-            error_code = result.get("error", {}).get("code") if isinstance(result.get("error"), dict) else None
-
-            print(colors.yellow(f"Error: Unexpected response from OpenRouter API: {result}"))
-
-            # Raise RequestException to trigger backoff (caught by RequestException handler)
-            # Include error code in message if available
-            error_msg = f"Unexpected API response structure (error code: {error_code})" if error_code else "Unexpected API response structure"
-            raise requests.exceptions.RequestException(error_msg)
-
-        except requests.exceptions.HTTPError as e:
-            status_code = e.response.status_code if e.response else None
-
-            # Treat HTTP errors as retryable, including when status is missing.
-            if retry_count < max_retries and (status_code is None or 400 <= status_code < 600):
-                delay = min(base_delay * (2 ** retry_count), max_delay)
-                retry_count += 1
-                if status_code is None:
-                    status_text = "HTTP error"
-                else:
-                    status_text = f"HTTP {status_code} error"
-                print(colors.red(f"{status_text} from OpenRouter API: {e}"))
-                print(colors.yellow(f"{status_text} from OpenRouter API. "
-                      f"Retrying in {delay} seconds... (attempt {retry_count}/{max_retries})"))
-                time.sleep(delay)
-                continue
-
-            if status_code is None:
-                print(colors.red(f"Error: Maximum retries reached after HTTP error: {e}"))
-            else:
-                print(colors.red(
-                    f"Error: Maximum retries reached after HTTP {status_code} error: {e}"
-                ))
-            sys.exit(1)
-
         except requests.exceptions.RequestException as e:
-            # Network errors, timeouts, etc. - also retry these
-            if retry_count < max_retries:
-                delay = min(base_delay * (2 ** retry_count), max_delay)
-                retry_count += 1
-                print(colors.yellow(f"Network error: {e}. "
-                      f"Retrying in {delay} seconds... (attempt {retry_count}/{max_retries})"))
-                time.sleep(delay)
-                continue
-            else:
-                print(colors.red(f"Error: Maximum retries reached after network error: {e}"))
-                sys.exit(1)
+            if last:
+                raise LlmError(f"Network error after retries: {e}") from e
+            delay = _backoff(retry_count)
+            print(colors.yellow(f"Network error: {e}. Retrying in {delay} "
+                                f"s ({retry_count + 1}/{max_retries})"))
+            time.sleep(delay)
+            continue
 
-        except json.JSONDecodeError:
-            print(colors.red(f"Error decoding JSON response from OpenRouter API: {response.text}"))
-            sys.exit(1)
+        if response.status_code != 200:
+            status = response.status_code
+            if status in NON_RETRYABLE or last:
+                raise LlmError(f"HTTP {status} from OpenRouter: "
+                               f"{response.text[:300]}")
+            delay = _backoff(retry_count)
+            print(colors.yellow(f"HTTP {status} from OpenRouter. Retrying "
+                                f"in {delay} s "
+                                f"({retry_count + 1}/{max_retries})"))
+            time.sleep(delay)
+            continue
 
-    # Should not reach here, but just in case
-    print(colors.red("Error: Unexpected exit from retry loop"))
-    sys.exit(1)
+        try:
+            result = response.json()
+        except json.JSONDecodeError as e:
+            raise LlmError("Invalid JSON from OpenRouter: "
+                           f"{response.text[:300]}") from e
+
+        choices = result.get("choices") if isinstance(result, dict) else None
+        if choices:
+            content = choices[0].get("message", {}).get("content")
+            if content is None:
+                raise LlmError("Empty reply (finish_reason: "
+                               f"{choices[0].get('finish_reason')})")
+            usage = result.get("usage", {})
+            total_cost = None
+            if isinstance(usage, dict):
+                total_cost = usage.get("total_cost", usage.get("cost"))
+            return content, LlmUsage(spec_chars=sent_spec_chars,
+                                     system_chars=sent_system_chars,
+                                     cost=total_cost)
+
+        error = result.get("error") if isinstance(result, dict) else None
+        if last:
+            raise LlmError(f"Unexpected reply from OpenRouter: {error}")
+        delay = _backoff(retry_count)
+        print(colors.yellow(f"Unexpected reply from OpenRouter ({error}). "
+                            f"Retrying in {delay} s "
+                            f"({retry_count + 1}/{max_retries})"))
+        time.sleep(delay)
+
+    raise LlmError("Unexpected exit from retry loop")

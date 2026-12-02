@@ -1,0 +1,113 @@
+"""Bump detection, verdicts and the release-level comparison."""
+# pylint: disable=missing-function-docstring
+import semver
+from conftest import write
+
+from lasv import releases, specs
+from lasv.context import (
+    BumpType, Compliance, _calculate_compliance, _detect_version_bump)
+
+V = semver.Version.parse
+MAJOR = [{"severity": "MAJOR"}]
+MINOR = [{"severity": "minor"}]
+
+
+def test_bump_detection():
+    assert _detect_version_bump(V("1.2.3"), V("2.0.0")) == BumpType.MAJOR
+    assert _detect_version_bump(V("1.2.3"), V("1.3.0")) == BumpType.MINOR
+    assert _detect_version_bump(V("1.2.3"), V("1.2.4")) == BumpType.PATCH
+    assert _detect_version_bump(V("1.0.0-rc1"), V("1.0.0")) == BumpType.NONE
+    assert _detect_version_bump(V("0.3.0"), V("0.4.0")) == BumpType.MAJOR
+
+
+def test_compliance_table():
+    def verdict(bump, major, minor):
+        return _calculate_compliance(bump, major, minor, "m")[0]
+    assert verdict(BumpType.PATCH, [], MINOR) == Compliance.NO
+    assert verdict(BumpType.MINOR, MAJOR, []) == Compliance.NO
+    assert verdict(BumpType.MINOR, [], []) == Compliance.LAX
+    assert verdict(BumpType.MINOR, [], MINOR) == Compliance.STRICT
+    assert verdict(BumpType.MAJOR, [], MINOR) == Compliance.LAX
+    assert verdict(BumpType.NONE, MAJOR, []) == Compliance.NOT_APPLICABLE
+
+
+def test_skipped_spec_makes_verdict_incomplete(context):
+    context.start_diagnosis("c", "1.1.0", "m", from_version="1.0.0")
+    context.get_diagnosis("c", "1.1.0", "m")["specs_too_large"] = 1
+    context.finish_diagnosis("c", "1.0.0", "1.1.0", "m")
+    assert context.get_diagnosis("c", "1.1.0", "m")["compliant"] == \
+        "incomplete"
+
+
+def test_decisive_verdict_survives_skipped_spec(context):
+    context.start_diagnosis("c", "1.1.0", "m", from_version="1.0.0")
+    diag = context.get_diagnosis("c", "1.1.0", "m")
+    diag["specs_too_large"] = 1
+    diag["changes"].append({"severity": "MAJOR", "line": 0, "col": 0,
+                            "description": "x"})
+    context.finish_diagnosis("c", "1.0.0", "1.1.0", "m")
+    assert diag["compliant"] == "no"
+
+
+def test_unfinished_and_failed_diagnoses_are_redone(context):
+    context.start_diagnosis("c", "1.1.0", "m")
+    assert not context.diagnosis_is_complete("c", "1.1.0", "m")
+    context.finish_diagnosis_with_error("c", "1.1.0", "m", "boom")
+    assert not context.diagnosis_is_complete("c", "1.1.0", "m")
+
+
+def test_save_is_atomic_and_keeps_backup(context, tmp_path):
+    context.data["x"] = 1
+    context.save()
+    context.data["x"] = 2
+    context.save()
+    assert (tmp_path / "lasv.yaml.old").exists()
+    assert not (tmp_path / "lasv.yaml.tmp").exists()
+
+
+def _release(tmp_path, version: str, units: dict[str, str]) -> str:
+    rel = tmp_path / "releases" / "c" / f"c_{version}_abc"
+    write(rel / "alire.toml", f'name = "c"\nversion = "{version}"\n')
+    write(rel / "c.gpr", 'project C is for Source_Dirs use ("src");\n'
+          'end C;\n')
+    for name, text in units.items():
+        write(rel / "src" / name, text)
+    return str(rel)
+
+
+def test_removed_spec_settles_llm_verdict_without_queries(
+        tmp_path, context, monkeypatch):
+    paths = {
+        "1.0.0": _release(tmp_path, "1.0.0", {
+            "c.ads": "package C is end C;\n",
+            "c-old.ads": "package C.Old is end C.Old;\n",
+            "c-x.ads": "package C.X is end C.X;\n"}),
+        "1.1.0": _release(tmp_path, "1.1.0", {
+            "c.ads": "package C is end C;\n",
+            "c-x.ads": "package C.X is Y : Integer; end C.X;\n"}),
+    }
+    monkeypatch.setattr(releases, "get_release_path",
+                        lambda crate, version: paths[version])
+
+    def no_query(*_args):
+        raise AssertionError("model queried")
+
+    monkeypatch.setattr(specs.llm, "query_model", no_query)
+    context.model = "some/model"
+    key = context.analyzer_key()
+    assert releases.run_diagnosis(context, "c", "1.0.0", "1.1.0", key,
+                                  redo=False)
+    diag = context.get_diagnosis("c", "1.1.0", key)
+    assert diag["compliant"] == "no"
+    assert diag["specs_analyzed"] == 0
+    assert diag["all_specs"] is False
+
+
+def test_missing_release_gives_error_verdict(tmp_path, context,
+                                              monkeypatch):
+    monkeypatch.setattr(releases, "get_release_path",
+                        lambda crate, version: str(tmp_path / version))
+    assert not releases.run_diagnosis(context, "c", "1.0.0", "1.1.0",
+                                      "files", redo=False)
+    diag = context.get_diagnosis("c", "1.1.0", "files")
+    assert diag["compliant"] == "error"

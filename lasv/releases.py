@@ -1,12 +1,11 @@
 """
-This module is responsible for handling and comparing different releases of Alire crates.
+Release pairs of Alire crates: retrieval, spec comparison and diagnosis.
 """
 import json
 import os
 import re
 import shutil
 import subprocess
-import semver
 from typing import Optional
 
 import semver
@@ -20,18 +19,18 @@ from lasv.context import (
     normalize_model_name,
 )
 from lasv import specs as specs_module
-from lasv.specs import SpecComparisonResult
+from lasv.specs import SpecComparisonResult, SpecStatus
+from lasv.discovery import discover_specs
 from lasv import colors
+
+FILES_ANALYZER = "files"
 
 
 def get_release_path(crate: str, version: str) -> str:
     """
-    Helper to get the local path where a release is stored.
-    Downloads it if not present is NOT handled here, it assumes retrieve() was called.
-    But we need to know the directory name alure uses.
+    Local path where a release is (or will be) stored, as named by
+    `alr get --dirname`.
     """
-    # We re-run alr get --dirname to know the folder name.
-    # This is slightly inefficient but safe.
     result = subprocess.run(
         ["alr", "get", "--dirname", f"{crate}={version}"],
         capture_output=True,
@@ -41,282 +40,193 @@ def get_release_path(crate: str, version: str) -> str:
     return os.path.join("releases", crate, result.stdout.strip())
 
 
-def get_specs(release_path: str) -> dict[str, str]:
-    """
-    Scans the release path for *.ads files in immediate 'src' or 'source'
-    subdirectories.
-    Returns a dict mapping {filename: full_path}.
-    Excludes folders named: test, tests, testsuite, demo, example, examples,
-    prover, proof, proofs.
-    """
-    # Folders to exclude (case-insensitive)
-    excluded_folders = {
-        'demo', 'demos',
-        'example', 'examples',
-        'impl', 'implementation',
-        'private', 'priv',
-        'prover', 'provers', 'proof', 'proofs',
-        'test', 'tester', 'tests', 'testsuite', 'testsuites',
-    }
-
-    specs = {}
-    for subdir in ["src", "source"]:
-        dir_path = os.path.join(release_path, subdir)
-        if os.path.exists(dir_path):
-            for root, dirs, files in os.walk(dir_path):
-                # Filter out excluded directories (modifying dirs in-place affects os.walk)
-                dirs[:] = [d for d in dirs if d.lower() not in excluded_folders]
-
-                # Check if current directory itself should be excluded
-                current_dir_name = os.path.basename(root).lower()
-                if current_dir_name in excluded_folders:
-                    continue
-
-                for file in files:
-                    if file.endswith(".ads"):
-                        # We use file name as key. Ambiguity if same filename
-                        # in different subfolders is ignored for now.
-                        specs[file] = os.path.join(root, file)
-    return specs
-
-
 def is_private_package(spec_path: str) -> bool:
     """
-    Check if a spec file declares a private package.
-    Returns True if 'private' keyword appears before 'package' keyword.
-    Handles multi-line declarations and generic packages.
+    Check if a spec file declares a private package: 'private' appears
+    before 'package' (and before 'generic', whose formals may contain
+    'is private'). Handles multi-line declarations.
     """
     try:
-        with open(spec_path, 'r', encoding='utf-8') as f:
-            content = f.read()
-
-        # Remove comments (-- to end of line)
-        lines = content.split('\n')
-        cleaned_lines = []
-        for line in lines:
-            comment_pos = line.find('--')
-            if comment_pos >= 0:
-                line = line[:comment_pos]
-            cleaned_lines.append(line)
-
-        cleaned_content = ' '.join(cleaned_lines).lower()
-
-        # Remove extra whitespace
-        cleaned_content = re.sub(r'\s+', ' ', cleaned_content)
-
-        # Remove "private with", which are not package privacy indicators
-        cleaned_content = re.sub(r'private with', '', cleaned_content)
-
-        # Find positions of 'private', 'generic', 'package' keywords
-        # Use word boundaries to avoid matching substrings
-        private_match = re.search(r'\bprivate\b', cleaned_content)
-        generic_match = re.search(r'\bgeneric\b', cleaned_content)
-        package_match = re.search(r'\bpackage\b', cleaned_content)
-
-        # Private must come before generic, not to be confused with "is private"
-        # or "with private" formal specifications.
-        if generic_match and private_match:
-            if private_match.start() > generic_match.start():
-                private_match = None  # Ignore this private occurrence
-
-        if private_match and package_match:
-            return private_match.start() < package_match.start()
-
+        content = specs_module.read_spec(spec_path)
+    except OSError:
         return False
-    except (FileNotFoundError, UnicodeDecodeError):
-        return False
+
+    cleaned_lines = []
+    for line in content.split('\n'):
+        comment_pos = line.find('--')
+        if comment_pos >= 0:
+            line = line[:comment_pos]
+        cleaned_lines.append(line)
+    cleaned = re.sub(r'\s+', ' ', ' '.join(cleaned_lines).lower())
+    # "private with" clauses are not package privacy indicators
+    cleaned = re.sub(r'private with', '', cleaned)
+
+    private_match = re.search(r'\bprivate\b', cleaned)
+    generic_match = re.search(r'\bgeneric\b', cleaned)
+    package_match = re.search(r'\bpackage\b', cleaned)
+
+    # A private after generic belongs to the formals ("is private")
+    if generic_match and private_match:
+        if private_match.start() > generic_match.start():
+            private_match = None
+    if private_match and package_match:
+        return private_match.start() < package_match.start()
+    return False
+
+
+def _file_level_change(
+    context: LasvContext, crate: str, version: str, analyzer: str,
+    path1: Optional[str], path2: Optional[str],
+) -> Optional[SpecComparisonResult]:
+    """
+    Settle a spec pair without looking at its content when possible:
+    added, removed, private in both, or privacy changed. Returns None
+    when the content must be compared.
+    """
+    def emit(kind: ChangeType, text: str) -> None:
+        context.emit_change(crate, version, analyzer, ChangeInfo(
+            kind, 0, 0, text, path2 or "", path1 or ""))
+
+    if path1 is None and path2 is not None:
+        if is_private_package(path2):
+            return SpecComparisonResult(False, False, SpecStatus.PRIVATE)
+        emit(ChangeType.MINOR,
+             f"Public spec file added: {os.path.basename(path2)}")
+        return SpecComparisonResult(False, True, SpecStatus.ADDED)
+
+    if path2 is None and path1 is not None:
+        if is_private_package(path1):
+            return SpecComparisonResult(False, False, SpecStatus.PRIVATE)
+        emit(ChangeType.MAJOR,
+             f"Public spec file removed: {os.path.basename(path1)}")
+        return SpecComparisonResult(True, False, SpecStatus.REMOVED)
+
+    assert path1 is not None and path2 is not None
+    private1 = is_private_package(path1)
+    private2 = is_private_package(path2)
+    if private1 and private2:
+        return SpecComparisonResult(False, False, SpecStatus.PRIVATE)
+    if private1 and not private2:
+        emit(ChangeType.MINOR, "Public spec file added: "
+             f"{os.path.basename(path2)} (was private)")
+        return SpecComparisonResult(False, True, SpecStatus.ADDED)
+    if private2 and not private1:
+        emit(ChangeType.MAJOR, "Public spec file removed: "
+             f"{os.path.basename(path2)} (now private)")
+        return SpecComparisonResult(True, False, SpecStatus.REMOVED)
+    return None
+
+
+def _decided(bump_type: Optional[BumpType], has_major: bool,
+             has_minor: bool) -> bool:
+    """True when the evidence so far already fixes the verdict."""
+    if bump_type in (BumpType.MINOR, BumpType.MAJOR):
+        return has_major
+    if bump_type == BumpType.PATCH:
+        return has_major or has_minor
+    return False
 
 
 def compare_specs(
-    context: "LasvContext",
-    crate: str,
-    v1: str,
-    v2: str,
-    analyzer: str,
-    prompt_name: str = "detailed",
+    context: LasvContext, crate: str, v1: str, v2: str, analyzer: str,
 ) -> None:
     """
-    Compare public specifications (*.ads files) between two releases to identify
-    backwards compatible (minor bump) or incompatible (major bump) changes.
-
-    1. Obtain checkout folder using `alr get --dirname`.
-    2. Identify all *.ads files in immediate source/ or src/ folders in both releases.
-    3. Compare matching spec files:
-       - Identify changes in non-generic units (between "package ... is" and "private").
-    4. Handle missing specs (minor or major change depending on which version is missing it).
+    Compare the public specs of two releases and record the changes
+    under the given analyzer. File-level changes (specs added, removed,
+    privacy changed) are settled first, before any model query, so that
+    early stopping can decide a release without spending tokens.
+    Raises ReleaseMissingError if a release folder is not on disk.
     """
+    print(f"      Comparing specs {v1} -> {v2} (analyzer: {analyzer})...")
+    old = discover_specs(get_release_path(crate, v1), crate)
+    new = discover_specs(get_release_path(crate, v2), crate)
 
-    print(f"      Comparing specs {v1} -> {v2} (model: {context.model})...")
-    try:
-        path_v1 = get_release_path(crate, v1)
-        path_v2 = get_release_path(crate, v2)
-    except subprocess.CalledProcessError:
-        print("      Error: Could not determine release paths.")
-        return
-
-    specs_v1 = get_specs(path_v1)
-    specs_v2 = get_specs(path_v2)
-
-    all_specs = sorted(set(specs_v1.keys()) | set(specs_v2.keys()))
+    names = sorted(set(old.specs) | set(new.specs))
     bump_type = None
     if context.model and not context.all_specs:
         try:
             bump_type = _detect_version_bump(
-                semver.Version.parse(v1),
-                semver.Version.parse(v2),
-            )
+                semver.Version.parse(v1), semver.Version.parse(v2))
         except ValueError:
             bump_type = None
+
+    counts: dict[str, int] = {}
     has_major = False
     has_minor = False
+    pending: list[str] = []
 
-    all_specs_analyzed = True
-    specs_analyzed_count = 0
-    specs_skipped_count = 0
-    total_specs_count = len(all_specs)
-    for idx, spec in enumerate(all_specs):
-        p1 = specs_v1.get(spec)
-        p2 = specs_v2.get(spec)
-        result = compare_spec_files(context, crate, v2, p1, p2)
+    def account(result: SpecComparisonResult) -> bool:
+        """Record a result; True when the verdict is now decided."""
+        nonlocal has_major, has_minor
         has_major = has_major or result.has_major
         has_minor = has_minor or result.has_minor
-        if result.sent_to_llm:
-            specs_analyzed_count += 1
-        else:
-            specs_skipped_count += 1
+        key = result.status.value
+        counts[key] = counts.get(key, 0) + 1
+        return _decided(bump_type, has_major, has_minor)
 
-        if bump_type == BumpType.MINOR and has_major:
-            all_specs_analyzed = idx == len(all_specs) - 1
-            break
-        if bump_type == BumpType.PATCH and (has_major or has_minor):
-            all_specs_analyzed = idx == len(all_specs) - 1
-            break
-        if bump_type == BumpType.MAJOR and has_major:
-            all_specs_analyzed = idx == len(all_specs) - 1
+    decided = False
+    for name in names:
+        settled = _file_level_change(context, crate, v2, analyzer,
+                                     old.specs.get(name),
+                                     new.specs.get(name))
+        if settled is None:
+            pending.append(name)
+        elif account(settled):
+            decided = True
             break
 
-    diagnosis = (
-        context.data.get("crates", {})
-        .get(crate, {})
-        .get("releases", {})
-        .get(v2, {})
-        .get("diagnosis", {})
-        .get(analyzer)
-    )
-    if isinstance(diagnosis, dict):
-        diagnosis["all_specs"] = all_specs_analyzed
-        diagnosis["specs_analyzed"] = specs_analyzed_count
-        diagnosis["specs_skipped"] = specs_skipped_count
-        diagnosis["specs_total"] = total_specs_count
+    if not decided:
+        for name in pending:
+            if account(specs_module.compare_spec_content(
+                    context, crate, v2, analyzer,
+                    old.specs[name], new.specs[name])):
+                break
+
+    diagnosis = context.get_diagnosis(crate, v2, analyzer)
+    if diagnosis is not None:
+        diagnosis["all_specs"] = sum(counts.values()) == len(names)
+        diagnosis["specs_total"] = len(names)
+        diagnosis["specs_analyzed"] = counts.get(SpecStatus.SENT.value, 0)
+        diagnosis["spec_status_counts"] = counts
+        diagnosis["specs_too_large"] = counts.get(
+            SpecStatus.TOO_LARGE.value, 0)
+        diagnosis["spec_discovery"] = {"old": old.method,
+                                       "new": new.method}
+        if old.collisions or new.collisions:
+            diagnosis["spec_collisions"] = (len(old.collisions)
+                                            + len(new.collisions))
         context.save()
 
 
-def compare_spec_files(
-    context: "LasvContext",
-    crate: str,
-    version: str,
-    path1: Optional[str],
-    path2: Optional[str],
-    prompt_name: str = "detailed",
-) -> SpecComparisonResult:
+def retrieve(context: LasvContext, crate: str, version: str) -> bool:
     """
-    Compare two paths to the same *.ads file.
-
-    One path may be None if the file is missing in one of the releases.
-    If not None, compares the content of the specs.
-    Returns: SpecComparisonResult with has_major, has_minor, sent_to_llm
+    Make sure a release is on disk under 'releases/<crate>/', downloading
+    it if needed. Failures are recorded in the context; returns success.
     """
-    has_major = False
-    has_minor = False
-    if path1 is None:
-        # File added in v2. Check if it's a private package first.
-        if path2 and is_private_package(path2):
-            # Private packages are not part of public API
-            return SpecComparisonResult(has_major, has_minor, False)
-        # File added in v2. Minor change (backward compatible addition).
-        if context.model is None and path2:
-            context.emit_change(crate, version, 'files',
-                                ChangeInfo(ChangeType.MINOR, 0, 0,
-                                        f"Public spec file added: {os.path.basename(path2)}",
-                                        path2, ""))
-            has_minor = True
-        return SpecComparisonResult(has_major, has_minor, False)
-
-    if path2 is None:
-        # File removed in v2. Check if it was a private package.
-        if path1 and is_private_package(path1):
-            # Private packages are not part of public API
-            return SpecComparisonResult(has_major, has_minor, False)
-        # File removed in v2. Major change (backward incompatible removal).
-        if context.model is None and path1:
-            context.emit_change(crate, version, 'files',
-                                ChangeInfo(ChangeType.MAJOR, 0, 0,
-                                           f"Public spec file removed: {os.path.basename(path1)}",
-                                           "", path1))
-            has_major = True
-        return SpecComparisonResult(has_major, has_minor, False)
-
-    # Both files exist - check privacy status
-    is_private_1 = is_private_package(path1)
-    is_private_2 = is_private_package(path2)
-
-    # If both exist and private, no change.
-    if is_private_1 and is_private_2:
-        print(f"         Skipping private spec in {os.path.basename(path2)}")
-        return SpecComparisonResult(has_major, has_minor, False)
-
-    # if file exists in both, but is private only in one case, this affects the public API.
-    if is_private_1 != is_private_2:
-        change_type = ChangeType.MINOR if is_private_1 else ChangeType.MAJOR
-        action = "added" if is_private_1 else "removed"
-        context.emit_change(crate, version, 'files',
-                            ChangeInfo(change_type, 0, 0,
-                                       f"Public spec file {action}: {os.path.basename(path2)}",
-                                       path2, path1))
-        if change_type == ChangeType.MAJOR:
-            has_major = True
-        else:
-            has_minor = True
-        return SpecComparisonResult(has_major, has_minor, False)
-
-    # Both exist and are public, so we will compare their content.
-    result = specs_module.compare_spec_content(
-        context, crate, version, path1, path2, prompt_name
-    )
-    has_major = has_major or result.has_major
-    has_minor = has_minor or result.has_minor
-    return SpecComparisonResult(has_major, has_minor, result.sent_to_llm)
-
-
-def retrieve(crate, version: str) -> None:
-    """
-    Retrieve two consecutive releases (given by their version strings).
-    If not on disk, download them under 'releases/crate/'.
-    """
-
+    dest_path = None
     try:
         dest_path = get_release_path(crate, version)
         if os.path.exists(dest_path):
-            return
-
+            context.clear_retrieve_failure(crate, version)
+            return True
         parent_path = os.path.dirname(dest_path)
         os.makedirs(parent_path, exist_ok=True)
-
         print(f"      Retrieving {crate}={version}...")
         subprocess.run(
-            ["alr", "-C", parent_path, "get", "--only", f"{crate}={version}"],
-            check=True,
-            capture_output=True,
-            text=True
+            ["alr", "-C", parent_path, "get", "--only",
+             f"{crate}={version}"],
+            check=True, capture_output=True, text=True
         )
+        context.clear_retrieve_failure(crate, version)
+        return True
     except subprocess.CalledProcessError as e:
-        print(f"      Error retrieving {crate}={version}: {e.stderr}")
-        # Clean up partial download
-        # dest_path might not be defined if first subprocess fails, handle carefully
-        # But here we are inside try block where dest_path is computed.
-        if 'dest_path' in locals() and os.path.exists(dest_path):
+        message = (e.stderr or str(e)).strip()
+        print(colors.red(f"      Error retrieving {crate}={version}: "
+                         f"{message}"))
+        if dest_path and os.path.exists(dest_path):
             shutil.rmtree(dest_path, ignore_errors=True)
-        return
+        context.record_retrieve_failure(crate, version, message)
+        return False
 
 
 def fix_version(v: str) -> str:
@@ -324,10 +234,8 @@ def fix_version(v: str) -> str:
     Fix version string to ensure it has proper format for alr.
     Adds '.0.0' if no dots, '.0' if only one dot.
     """
-    # if a version doesn't contain dots, we add '.0.0' to circumvent alr issues
     if '.' not in v:
         return f"{v}.0.0"
-    # If version has only one dot, add '.0'
     if v.count('.') == 1:
         return f"{v}.0"
     return v
@@ -345,238 +253,152 @@ def find_previous_version(crate: str, version: str) -> Optional[str]:
             text=True,
             check=True,
         )
-
         if prev_result.stdout.strip() == "":
             return None
-
         prev_info = json.loads(prev_result.stdout)
         return fix_version(prev_info.get("version"))
-
-    except (subprocess.CalledProcessError, FileNotFoundError, json.JSONDecodeError) as e:
+    except (subprocess.CalledProcessError, FileNotFoundError,
+            json.JSONDecodeError) as e:
         print(f"Error finding previous version for {crate}<{version}: {e}")
         return None
 
 
-def analyze_release_with_model(
-    context: "LasvContext", crate: str, version: str, model: str, redo: bool = True
+def is_pre_1_0(version: str) -> bool:
+    """True for 0.x versions, which SemVer exempts from its rules."""
+    try:
+        return semver.Version.parse(version).major < 1
+    except ValueError:
+        return int(version.split('.')[0]) < 1
+
+
+def run_diagnosis(
+    context: LasvContext, crate: str, v1: str, v2: str, analyzer: str,
+    redo: bool,
 ) -> bool:
     """
-    Analyze a single release pair (previous -> version) using only the given model.
-    Returns True if analysis was performed, False otherwise.
+    Diagnose the pair v1 -> v2 with one analyzer (the files analyzer
+    when context.model is None). An existing complete diagnosis is kept
+    unless redo; unfinished or failed ones are always redone. Returns
+    True if a diagnosis was produced now.
+    """
+    if not redo and context.diagnosis_is_complete(crate, v2, analyzer):
+        print(f"      Skipping '{analyzer}' diagnosis (already exists)")
+        return False
+    if context.get_diagnosis(crate, v2, analyzer) is not None:
+        context.remove_diagnosis(crate, v2, analyzer)
+        print(f"      Removed existing '{analyzer}' diagnosis")
+    try:
+        context.start_diagnosis(crate, v2, analyzer, from_version=v1)
+        compare_specs(context, crate, v1, v2, analyzer)
+        context.finish_diagnosis(crate, v1, v2, analyzer)
+        return True
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        print(colors.red(f"      Error during '{analyzer}' diagnosis: {e}"))
+        context.finish_diagnosis_with_error(crate, v2, analyzer, str(e))
+        return False
+
+
+def analyze_release_with_model(
+    context: LasvContext, crate: str, version: str, model: str,
+    redo: bool = True
+) -> bool:
+    """
+    Analyze a single release pair (previous -> version) using only the
+    given model. Returns True if analysis was performed.
     """
     v1 = find_previous_version(crate, version)
     if v1 is None:
         print(f"   No release <{version} found.")
         return False
-
-    v1_parts = v1.split('.')
-    if len(v1_parts) >= 1 and int(v1_parts[0]) < 1:
+    if is_pre_1_0(v1):
         print(f"   Skipping pair {v1} -> {version} (v1 is pre-1.0.0)")
         return False
-
-    retrieve(crate, version)
-    retrieve(crate, v1)
+    if not (retrieve(context, crate, version)
+            and retrieve(context, crate, v1)):
+        return False
 
     context.model = model
     context.model_key = normalize_model_name(model)
-    base_model_key = context.model_key or model
-    prompt_name = context.prompt_name
-    analyzer_key = f"{base_model_key}({prompt_name})"
-
-    release_data = (
-        context.data
-        .setdefault('crates', {})
-        .setdefault(crate, {})
-        .setdefault('releases', {})
-        .setdefault(version, {})
-    )
-    diagnosis = release_data.get('diagnosis', {})
-    if redo and analyzer_key in diagnosis:
-        del diagnosis[analyzer_key]
-        print(f"      Removed existing '{model}' diagnosis")
-
-    try:
-        context.start_diagnosis(crate, version, analyzer_key, from_version=v1)
-        compare_specs(context, crate, v1, version, analyzer_key, prompt_name)
-        context.finish_diagnosis(crate, v1, version, analyzer_key)
-        return True
-    except Exception as e:
-        print(f"      Error during model-based diagnosis: {e}")
-        context.finish_diagnosis_with_error(crate, version, analyzer_key, str(e))
-        return False
+    return run_diagnosis(context, crate, v1, version,
+                         context.analyzer_key(), redo)
 
 
-def find_pairs(context: "LasvContext", crate: str, find_pairs_only: bool = False, redo: bool = False) -> tuple[int, int, int, int]:
+def find_pairs(
+    context: LasvContext, crate: str, find_pairs_only: bool = False,
+    redo: bool = False
+) -> tuple[int, int, int, int]:
     """
-    Find all pairs of consecutive releases for a given crate.
-    For each pair, retrieve its sources using retrieve().
-    If find_pairs_only is True, find pairs and retrieve sources but skip analysis.
-    If redo is True, remove existing diagnosis and redo it.
-    Returns a tuple of (total_pairs, major_count, minor_count, patch_count).
+    Find the pairs of consecutive post-1.0 releases of a crate, newest
+    first, retrieve their sources and (unless find_pairs_only) diagnose
+    them. Without context.all_releases, only the newest pair of each
+    bump type is processed. Returns (pairs, major, minor, patch).
     """
-
-
+    counts = {BumpType.MAJOR: 0, BumpType.MINOR: 0, BumpType.PATCH: 0}
     found_count = 0
-    major_found = False
-    minor_found = False
-    patch_found = False
-    major_count = 0
-    minor_count = 0
-    patch_count = 0
 
-    # First, retrieve last version from context
     crate_info = context.data["crates"].get(crate, {})
-    is_external = crate_info.get("external", False)
-    is_binary = crate_info.get("binary", False)
-    if is_external or is_binary:
+    if crate_info.get("external", False) or crate_info.get("binary", False):
         print("   Skipping: non-source crate.")
-        return (found_count, major_count, minor_count, patch_count)
+        return (0, 0, 0, 0)
 
-    last_version = fix_version(crate_info.get("last_version"))
-    if last_version == "0.1.0":
-        print("   Skipping: only 0.1.0 release exists.")
-        return (found_count, major_count, minor_count, patch_count)
-
-    v2 = last_version
-
-    first_retrieved = False
-
-    # Loop until no more previous versions
+    v2 = fix_version(crate_info.get("last_version"))
     while True:
-        # Find previous release info with `alr show`
         v1 = find_previous_version(crate, v2)
-
         if v1 is None:
             if found_count == 0:
                 print(f"   No release <{v2} found.")
-            return (found_count, major_count, minor_count, patch_count)
+            break
 
-        # Skip pairs where v1 is pre-1.0.0 (those don't have to respect semver)
-        v1_parts = v1.split('.')
-        if len(v1_parts) >= 1 and int(v1_parts[0]) < 1:
+        if is_pre_1_0(v1):
             print(f"   Skipping pair {v1} -> {v2} (v1 is pre-1.0.0)")
             v2 = v1
             continue
 
-        bump_type = None
-        if not context.all_releases:
-            try:
-                bump_type = _detect_version_bump(
-                    semver.Version.parse(v1),
-                    semver.Version.parse(v2),
-                )
-            except ValueError:
-                bump_type = None
+        try:
+            bump_type = _detect_version_bump(semver.Version.parse(v1),
+                                             semver.Version.parse(v2))
+        except ValueError:
+            bump_type = BumpType.NONE
 
-            if bump_type == BumpType.MAJOR:
-                if major_found:
-                    print(colors.lilac(
-                        f"   Skipping pair {v1} -> {v2} (major bump already processed)"
-                    ))
-                    v2 = v1
-                    continue
-                major_found = True
-                major_count += 1
-            elif bump_type == BumpType.MINOR:
-                if minor_found:
-                    print(colors.lilac(
-                        f"   Skipping pair {v1} -> {v2} (minor bump already processed)"
-                    ))
-                    v2 = v1
-                    continue
-                minor_found = True
-                minor_count += 1
-            elif bump_type == BumpType.PATCH:
-                if patch_found:
-                    print(colors.lilac(
-                        f"   Skipping pair {v1} -> {v2} (patch bump already processed)"
-                    ))
-                    v2 = v1
-                    continue
-                patch_found = True
-                patch_count += 1
-            else:
+        if not context.all_releases:
+            if bump_type not in counts:
+                v2 = v1
+                continue
+            if counts[bump_type] > 0:
+                print(colors.lilac(
+                    f"   Skipping pair {v1} -> {v2} "
+                    f"({bump_type.value} bump already processed)"))
                 v2 = v1
                 continue
 
-        print(f"   Found pair: {colors.version(v1)} -> {colors.version(v2)}")
+        if bump_type in counts:
+            counts[bump_type] += 1
+        print(f"   Found pair: {colors.version(v1)} -> "
+              f"{colors.version(v2)}")
         found_count += 1
-        if not first_retrieved:
-            retrieve(crate, v2)
-            first_retrieved = True
-        retrieve(crate, v1)
+        # Both ends every time: a skipped pair may have left v2 unfetched
+        fetched = retrieve(context, crate, v2) & retrieve(context, crate, v1)
 
-        # If find_pairs_only is True, skip analysis but store releases
         if find_pairs_only:
             context.ensure_release(crate, v2)
             context.ensure_release(crate, v1)
-            v2 = v1
-            continue
+        elif not fetched:
+            print(colors.red("      Skipping diagnosis: release missing"))
+        else:
+            saved_model = context.model
+            context.model = None
+            run_diagnosis(context, crate, v1, v2, FILES_ANALYZER, redo)
+            context.model = saved_model
+            if context.model:
+                run_diagnosis(context, crate, v1, v2,
+                              context.analyzer_key(), redo)
 
-        # Perform the actual comparison of specs
-        # Check if 'files' diagnosis already exists for this version
-        files_diagnosis_exists = (
-            'releases' in context.data['crates'][crate] and
-            v2 in context.data['crates'][crate]['releases'] and
-            'diagnosis' in context.data['crates'][crate]['releases'][v2] and
-            'files' in context.data['crates'][crate]['releases'][v2]['diagnosis']
-        )
-
-        # If redo is True, remove existing diagnosis
-        if redo and files_diagnosis_exists and not context.model:
-            del context.data['crates'][crate]['releases'][v2]['diagnosis']['files']
-            files_diagnosis_exists = False
-            print(f"      Removed existing 'files' diagnosis")
-
-        try:
-            if not files_diagnosis_exists:
-                context.start_diagnosis(crate, v2, "files", from_version=v1)
-                compare_specs(context, crate, v1, v2, "files")
-                context.finish_diagnosis(crate, v1, v2, "files")
-            else:
-                print(f"      Skipping 'files' diagnosis (already exists)")
-        except Exception as e:
-            print(f"      Error during file-based diagnosis: {e}")
-            # Set diagnosis to error and store the error as the reason
-            context.finish_diagnosis_with_error(crate, v2, "files", str(e))
-
-        # If a model is provided, check if model diagnosis exists and run it if not
-        if context.model:
-            base_model_key = context.model_key or context.model
-            prompt_name = context.prompt_name
-            analyzer_key = f"{base_model_key}({prompt_name})"
-            model_diagnosis_exists = (
-                'releases' in context.data['crates'][crate] and
-                v2 in context.data['crates'][crate]['releases'] and
-                'diagnosis' in context.data['crates'][crate]['releases'][v2] and
-                analyzer_key in context.data['crates'][crate]['releases'][v2]['diagnosis']
-            )
-
-            # If redo is True, remove existing model diagnosis
-            if redo and model_diagnosis_exists:
-                del context.data['crates'][crate]['releases'][v2]['diagnosis'][analyzer_key]
-                model_diagnosis_exists = False
-                print(f"      Removed existing '{context.model}' diagnosis")
-
-            try:
-                if not model_diagnosis_exists:
-                    context.start_diagnosis(crate, v2, analyzer_key, from_version=v1)
-                    compare_specs(context, crate, v1, v2, analyzer_key, prompt_name)
-                    context.finish_diagnosis(crate, v1, v2, analyzer_key)
-                else:
-                    print(f"      Skipping '{context.model}' diagnosis (already exists)")
-            except Exception as e:
-                print(f"      Error during model-based diagnosis: {e}")
-                # Set diagnosis to error and store the error as the reason
-                context.finish_diagnosis_with_error(crate, v2,
-                                                    analyzer_key, str(e))
-
-        if not context.all_releases and major_found and minor_found and patch_found:
+        if not context.all_releases and all(counts.values()):
             print(colors.yellow(
-                "   Stopping early: first major, minor, and patch bumps processed."
-            ))
+                "   Stopping early: first major, minor, and patch bumps "
+                "processed."))
             break
-
         v2 = v1
 
-    return (found_count, major_count, minor_count, patch_count)
+    return (found_count, counts[BumpType.MAJOR], counts[BumpType.MINOR],
+            counts[BumpType.PATCH])

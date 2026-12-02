@@ -3,6 +3,7 @@ Shared context and type definitions for LASV.
 """
 
 import os
+import shutil
 from dataclasses import dataclass
 from enum import Enum
 
@@ -22,6 +23,8 @@ class Compliance(Enum):
     STRICT = "strict"
     LAX = "lax"
     NO = "no"
+    INCOMPLETE = "incomplete"  # A changed spec could not be analyzed
+    NOT_APPLICABLE = "n/a"     # No version bump (e.g. prerelease -> release)
     ERROR = "error"  # Error during analysis
 
 
@@ -159,6 +162,70 @@ class LasvContext:
             else:
                 print(f"Warning: {filename} prompt must be a string.")
 
+    def analyzer_key(self) -> str:
+        """
+        Key under which the current model's diagnoses are stored: the
+        normalized model name plus the prompt actually used.
+        """
+        return f"{self.model_key or self.model}({self.prompt_name})"
+
+    def get_diagnosis(self, crate: str, version: str,
+                      analyzer: str) -> dict | None:
+        """The stored diagnosis of one analyzer for a release, if any."""
+        diag = (
+            self.data.get('crates', {})
+            .get(crate, {})
+            .get('releases', {})
+            .get(version, {})
+            .get('diagnosis', {})
+            .get(analyzer)
+        )
+        return diag if isinstance(diag, dict) else None
+
+    def diagnosis_is_complete(self, crate: str, version: str,
+                              analyzer: str) -> bool:
+        """
+        True for a finished diagnosis. Interrupted runs (no verdict) and
+        failed ones (error) are not complete, so they get redone.
+        """
+        diag = self.get_diagnosis(crate, version, analyzer)
+        return (diag is not None and 'compliant' in diag
+                and diag['compliant'] != Compliance.ERROR.value)
+
+    def remove_diagnosis(self, crate: str, version: str,
+                         analyzer: str) -> None:
+        """Remove one analyzer's diagnosis of a release."""
+        release = (self.data.get('crates', {}).get(crate, {})
+                   .get('releases', {}).get(version, {}))
+        release.get('diagnosis', {}).pop(analyzer, None)
+
+    def record_retrieve_failure(self, crate: str, version: str,
+                                message: str) -> None:
+        """Remember that a release could not be downloaded."""
+        self.ensure_release(crate, version)
+        self.data['crates'][crate]['releases'][version][
+            'retrieve_error'] = message
+        self.save()
+
+    def clear_retrieve_failure(self, crate: str, version: str) -> None:
+        """Forget a past download failure once the release is on disk."""
+        release = (self.data.get('crates', {}).get(crate, {})
+                   .get('releases', {}).get(version))
+        if isinstance(release, dict) and 'retrieve_error' in release:
+            del release['retrieve_error']
+            self.save()
+
+    def retrieve_failures(self) -> list[tuple[str, str, str]]:
+        """All recorded download failures as (crate, version, message)."""
+        failures = []
+        for crate, crate_data in self.data.get('crates', {}).items():
+            releases = (crate_data or {}).get('releases', {}) or {}
+            for version, release in releases.items():
+                if isinstance(release, dict) and 'retrieve_error' in release:
+                    failures.append((crate, version,
+                                     release['retrieve_error']))
+        return failures
+
     def clear_diagnosis(self, crate: str) -> None:
         """Remove all diagnosis data for a given crate."""
         if 'crates' in self.data and crate in self.data['crates']:
@@ -286,11 +353,23 @@ class LasvContext:
         compliance, reason = _calculate_compliance(
             bump_type, major_changes, minor_changes, analyzer
         )
+        decisive = (compliance == Compliance.NO or
+                    (bump_type == BumpType.MAJOR and bool(major_changes)))
+        if diag.get('specs_too_large', 0) and not decisive \
+                and compliance != Compliance.NOT_APPLICABLE:
+            compliance = Compliance.INCOMPLETE
+            reason = (f"{diag['specs_too_large']} changed spec(s) too "
+                      "large to analyze.")
 
         diag['compliant'] = compliance.value
         if compliance == Compliance.NO:
             diag['noncompliance'] = reason
             print(f"      [{analyzer}: NON-COMPLIANT] {reason}")
+        elif compliance in (Compliance.INCOMPLETE,
+                            Compliance.NOT_APPLICABLE):
+            diag['noncompliance'] = reason
+            print(f"      [{analyzer}: {compliance.value.upper()}] "
+                  f"{reason}")
         elif compliance == Compliance.LAX:
             diag['noncompliance'] = reason
             print(f"      [{analyzer}: COMPLIANT (lax)] {reason}")
@@ -317,18 +396,17 @@ class LasvContext:
         self.save()
 
     def save(self):
-        """Save context to YAML file, with backup on failure."""
-        old_filename = self.filename + ".old"
+        """
+        Save context to YAML atomically: write a temporary file, keep the
+        previous version as .old, then replace. An interruption at any
+        point leaves a complete file behind.
+        """
+        tmp_filename = self.filename + ".tmp"
+        with open(tmp_filename, "w", encoding="utf-8") as f:
+            yaml.safe_dump(self.data, f)
         if os.path.exists(self.filename):
-            os.rename(self.filename, old_filename)
-
-        try:
-            with open(self.filename, "w", encoding="utf-8") as f:
-                yaml.safe_dump(self.data, f)
-        except Exception as e:
-            if os.path.exists(old_filename):
-                os.rename(old_filename, self.filename)  # Restore the old file
-            raise e
+            shutil.copy2(self.filename, self.filename + ".old")
+        os.replace(tmp_filename, self.filename)
 
 
 def _detect_version_bump(v1: semver.Version, v2: semver.Version) -> BumpType:
@@ -343,7 +421,8 @@ def _detect_version_bump(v1: semver.Version, v2: semver.Version) -> BumpType:
     result = BumpType.NONE
 
     if v1.major == 0:
-        # 0.x.y semantic versioning:
+        # 0.x.y follows Alire's caret convention (as Cargo does), not
+        # SemVer itself, under which 0.x may change anything at any time:
         # - minor bump acts as MAJOR bump (breaking changes)
         # - patch bump acts as minor bump (backwards compatible additions)
         if is_minor_bump or is_major_bump:
@@ -374,7 +453,10 @@ def _calculate_compliance(
     compliance = Compliance.STRICT
     reason = ""
 
-    if bump_type == BumpType.MAJOR:
+    if bump_type == BumpType.NONE:
+        compliance = Compliance.NOT_APPLICABLE
+        reason = "No version bump between the two releases."
+    elif bump_type == BumpType.MAJOR:
         if not major_changes and analyzer != 'files':
             compliance = Compliance.LAX
             reason = "Major version bump but no MAJOR changes found."

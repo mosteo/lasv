@@ -20,6 +20,7 @@ def list_crate(context: 'LasvContext', crate_name: str) -> None:
     is_external = False
     is_binary = False
     crate_entry = {}
+    show_result = None
 
     # If the crate is already listed, skip it
     if 'crates' in context.data and crate_name in context.data['crates']:
@@ -44,8 +45,15 @@ def list_crate(context: 'LasvContext', crate_name: str) -> None:
         # Add the 'version' field under the crate name, as 'last_version'
         crate_entry['last_version'] = show_info.get('version')
 
-    except (subprocess.CalledProcessError, FileNotFoundError, json.JSONDecodeError) as e:
-        if show_result.stdout == '' or 'external' in show_result.stdout:
+    except subprocess.CalledProcessError as e:
+        output = e.stdout or ''
+        if output == '' or 'external' in output:
+            is_external = True
+        else:
+            print(f"Error checking crate {crate_name}: {e}")
+    except (FileNotFoundError, json.JSONDecodeError) as e:
+        output = show_result.stdout if show_result else ''
+        if 'external' in output:
             is_external = True
         else:
             print(f"Error checking crate {crate_name}: {e}")
@@ -83,7 +91,7 @@ def list_crates(context : 'LasvContext'):
 
     except (subprocess.CalledProcessError, FileNotFoundError, json.JSONDecodeError) as e:
         print(f"Error listing crates: {e}")
-        context.data['crates'] = []
+        context.data['crates'] = {}
         return
 
     # Initialize crates dict in context
@@ -138,10 +146,19 @@ def process(
             print(f"Skipping crate in blacklist: {crate}")
             continue
         print(f"Processing crate: {colors.crate(crate)}")
-        pairs, major, minor, patch = releases.find_pairs(context, crate, find_pairs_only=find_pairs, redo=redo)
+        pairs, major, minor, patch = releases.find_pairs(
+            context, crate, find_pairs_only=find_pairs, redo=redo)
         total_pairs += pairs
         total_major += major
         total_minor += minor
         total_patch += patch
 
-    print(f"Total release pairs: {total_pairs} ({total_major} major, {total_minor} minor, {total_patch} patch)")
+    print(f"Total release pairs: {total_pairs} ({total_major} major, "
+          f"{total_minor} minor, {total_patch} patch)")
+    failures = context.retrieve_failures()
+    if failures:
+        print(colors.red(f"{len(failures)} release(s) could not be "
+                         "retrieved:"))
+        for crate, version, message in failures:
+            first_line = message.splitlines()[0] if message else ""
+            print(colors.red(f"   {crate}={version}: {first_line}"))

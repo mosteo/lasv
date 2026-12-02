@@ -2,6 +2,7 @@
 
 colorama
 PyQt6
+pytest
 pyyaml
 requests
 semver

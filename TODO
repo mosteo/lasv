@@ -6,37 +6,42 @@
 - [x] Display spec counts as (analyzed/total) in lasv_view
 
 ## Study code (paper/plan/code-shoring-up.md, 5 days, then tag study-v1)
-- [ ] prompt_name actually used (stored name is wrong until fixed)
-- [ ] Spec read verbatim (no doubled newlines)
-- [ ] Normalization: strip comments keeping lines; skip cosmetic-only
-- [ ] File add/remove counted in LLM mode, before any query
+- [x] prompt_name actually used (analyzer key and query both from
+      context.prompt_name)
+- [x] Spec read verbatim (no doubled newlines)
+- [x] Normalization: strip comments keeping lines; skip cosmetic-only
+- [x] File add/remove counted in LLM mode, before any query
 - [ ] Token accounting, request params, raw responses, run metadata
 - [ ] --max-cost guard
 - [ ] JSON-schema output (response_format, require_parameters), local
       validation, retry once, else suspect; contract rules in prompt
 - [ ] --repetitions + agreement summary
 - [ ] --census
-- [ ] Minimal tests (parsing, normalization, bump detection)
+- [x] Minimal tests: normalization, discovery, bump detection, verdicts
+      (tests/, run with pytest; reply parsing waits for JSON output)
+- [ ] Add a pytest step to .github/workflows/pylint.yml
 Audit findings (paper/plan/code-audit.md):
-- [ ] Spec discovery: only src/ and source/ are searched; 32% of release
-      dirs keep specs elsewhere and 20 subdir crates are missed. Use
-      alire.toml + GPR Source_Dirs; "no specs found" != "no change"
-      (A1, A2)
-- [ ] Specs keyed by relative path, sorted walk (A5)
-- [ ] Missing release dir is an error; fetch v2 when absent (A3, A4, B1)
-- [ ] Decode specs UTF-8, then Latin-1 (A6)
-- [ ] Verdict "incomplete" when a changed spec was skipped (B2)
-- [ ] Atomic save (B4); rerun unfinished/error diagnoses (B3)
+- [x] Spec discovery from alire.toml + GPR Source_Dirs, subdir crates,
+      scan fallback, method recorded (A1, A2); releases on disk with no
+      spec found: 313 -> 76 (matreshka_amf etc. truly have none)
+- [x] Specs keyed by unit file name (robust to folder moves), sorted
+      and deterministic; collisions counted per diagnosis (A5)
+- [x] Missing release dir is an error; fetch v2 when absent; download
+      failures recorded and listed at the end (A3, A4, B1)
+- [x] Decode specs UTF-8, then Latin-1 (A6)
+- [x] Verdict "incomplete" when a changed spec was skipped (B2)
+- [x] Atomic save (B4); rerun unfinished/error diagnoses (B3)
 - [ ] Redo diagnosis when from_version changed (B6)
-- [ ] Flag finish_reason=length and null content (B5)
-- [ ] HTTP status shown; no retry on 400/401/402 (D1)
+- [ ] Flag finish_reason=length (B5; null content now raises)
+- [x] HTTP status shown; no retry on 400/401/402/403/404; LlmError
+      instead of sys.exit; timeout 300 s (D1, item 9)
 - [ ] Prompt: generic formals, subprogram specs, renamings (C1);
       deprecation is minor (C6); line-numbered specs (C10)
 - [ ] Keep the handheld moved-type rule (sound per file: the old
       package keeps a renaming/subtype or its removal is MAJOR there);
       residual risk: same-named different type, missed old spec (C2)
-- [ ] NONE bump gives n/a, not strict (C8)
-- [ ] One model-run path for CLI and viewer; viewer loads config (D2)
+- [x] NONE bump gives n/a, not strict (C8)
+- [x] One model-run path for CLI and viewer; viewer loads config (D2)
 - [ ] lasv_diff uses stored from_version (D3); check binary detection
       (D4); small fixes (D5)
 

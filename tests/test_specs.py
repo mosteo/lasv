@@ -1,0 +1,104 @@
+"""Reading, normalization and content comparison of specs."""
+# pylint: disable=missing-function-docstring
+from conftest import write
+
+from lasv import specs
+from lasv.specs import SpecStatus
+
+
+def test_read_spec_falls_back_to_latin1(tmp_path):
+    path = write(tmp_path / "a.ads", "--  Año\npackage A is end A;\n",
+                 encoding="latin-1")
+    assert specs.read_spec(path).startswith("--  Año")
+
+
+def test_read_spec_is_verbatim(tmp_path):
+    text = "package A is\n   X : Integer;\nend A;\n"
+    path = write(tmp_path / "a.ads", text)
+    assert specs.read_spec(path) == text
+
+
+def test_strip_comments_keeps_lines_and_literals():
+    text = ('package A is  -- comment\n'
+            '   S : String := "a -- b"; -- real comment\n'
+            "   C : Character := '-';\n"
+            '   Q : String := """--""";\n'
+            'end A;\n')
+    stripped = specs.strip_comments(text)
+    assert stripped.count("\n") == text.count("\n")
+    assert '"a -- b";' in stripped
+    assert "real comment" not in stripped
+    assert "'-';" in stripped
+    assert '"""--""";' in stripped
+    assert "comment" not in stripped.splitlines()[0]
+
+
+def test_cosmetic_key_ignores_case_comments_layout():
+    old = "package A is\n   procedure P (X : Integer);\nend A;\n"
+    new = ("PACKAGE a IS  -- reformatted\n\n"
+           "   procedure p\n     (x : integer);\nend a;\n")
+    assert specs.cosmetic_key(old) == specs.cosmetic_key(new)
+
+
+def test_cosmetic_key_keeps_string_case():
+    old = 'package A is\n   S : constant String := "Hello";\nend A;\n'
+    new = 'package A is\n   S : constant String := "HELLO";\nend A;\n'
+    assert specs.cosmetic_key(old) != specs.cosmetic_key(new)
+
+
+def _pair(tmp_path, old: str, new: str) -> tuple[str, str]:
+    return (write(tmp_path / "old" / "a.ads", old),
+            write(tmp_path / "new" / "a.ads", new))
+
+
+def test_identical_and_cosmetic_need_no_model(tmp_path, context):
+    old, new = _pair(tmp_path, "package A is end A;\n",
+                     "package A is end A;\n")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "x", old, new)
+    assert result.status == SpecStatus.IDENTICAL
+    old, new = _pair(tmp_path, "package A is end A;\n",
+                     "PACKAGE A IS -- x\nEND A;\n")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "x", old, new)
+    assert result.status == SpecStatus.COSMETIC
+
+
+def test_real_change_without_model(tmp_path, context):
+    old, new = _pair(tmp_path, "package A is end A;\n",
+                     "package A is X : Integer; end A;\n")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "x", old, new)
+    assert result.status == SpecStatus.NO_MODEL
+    assert not result.sent_to_llm
+
+
+def test_model_gets_configured_prompt_and_stripped_text(
+        tmp_path, context, monkeypatch):
+    calls = []
+
+    def fake_query(model, old, new, prompt_name):
+        calls.append((model, old, new, prompt_name))
+        return ("Preamble the parser ignores\n"
+                "minor (2, 4): New object X\n"), specs.llm.LlmUsage(10, 5, 0.1)
+
+    monkeypatch.setattr(specs.llm, "query_model", fake_query)
+    context.model = "some/model"
+    context.prompt_name = "handheld"
+    context.start_diagnosis("c", "1.1.0", "an")
+    old, new = _pair(tmp_path, "package A is -- c\nend A;\n",
+                     "package A is -- c\n   X : Integer;\nend A;\n")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "an",
+                                        old, new)
+    assert result.status == SpecStatus.SENT
+    assert result.has_minor and not result.has_major
+    assert calls[0][3] == "handheld"
+    assert "-- c" not in calls[0][2]
+    changes = context.get_diagnosis("c", "1.1.0", "an")["changes"]
+    assert changes[0]["severity"] == "minor"
+
+
+def test_large_changed_spec_is_skipped(tmp_path, context, monkeypatch):
+    monkeypatch.setattr(specs, "MAX_SPEC_BYTES", 10)
+    context.model = "some/model"
+    old, new = _pair(tmp_path, "package A is end A;\n",
+                     "package A is X : Integer; end A;\n")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "x", old, new)
+    assert result.status == SpecStatus.TOO_LARGE

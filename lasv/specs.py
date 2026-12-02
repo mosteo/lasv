@@ -1,9 +1,11 @@
 """
-This module is responsible for comparing the content of two Ada package specifications.
+Reading, normalizing and comparing the content of Ada package specs.
 """
 import os
 import re
 from dataclasses import dataclass
+from enum import Enum
+
 from lasv.context import LasvContext, ChangeType, ChangeInfo
 from lasv import llm
 from lasv import colors
@@ -11,162 +13,206 @@ from lasv import colors
 MAX_SPEC_BYTES = 64 * 1024
 
 
+class SpecStatus(Enum):
+    """How the comparison of one spec pair was settled."""
+    IDENTICAL = "identical"      # byte-identical text
+    COSMETIC = "cosmetic"        # differs only in comments/case/layout
+    ADDED = "added"              # public spec only in the new release
+    REMOVED = "removed"          # public spec only in the old release
+    PRIVATE = "private"          # private package in both releases
+    NO_MODEL = "no_model"        # content differs, but no model given
+    TOO_LARGE = "too_large"      # changed, but above MAX_SPEC_BYTES
+    SENT = "sent"                # changed, sent to the model
+
+
 @dataclass
 class SpecComparisonResult:
     """Result of comparing two spec files."""
     has_major: bool
     has_minor: bool
-    sent_to_llm: bool
+    status: SpecStatus
+
+    @property
+    def sent_to_llm(self) -> bool:
+        """True if the model was queried for this spec."""
+        return self.status == SpecStatus.SENT
 
 
-def _get_public_spec(path: str) -> str:
+def read_spec(path: str) -> str:
     """
-    Return the public part of a spec file.
+    Return the text of a spec file verbatim. Ada sources are often
+    Latin-1 (GNAT's default), so fall back to it when UTF-8 fails;
+    Latin-1 decodes any byte sequence.
     """
-    with open(path, "r", encoding="utf-8") as f:
-        lines = f.readlines()
+    with open(path, "rb") as f:
+        raw = f.read()
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
 
-    return '\n'.join(lines)
 
-    uncommented_lines = [re.sub(r"--.*", "", line) for line in lines]
+def _split_code_comment(line: str) -> tuple[str, str]:
+    """
+    Split a line into code and comment at the first "--" that is not
+    inside a string or character literal.
+    """
+    i = 0
+    in_string = False
+    while i < len(line):
+        c = line[i]
+        if in_string:
+            if c == '"':
+                # "" is an escaped quote inside a string literal
+                if i + 1 < len(line) and line[i + 1] == '"':
+                    i += 2
+                    continue
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c == "'" and i + 2 < len(line) and line[i + 2] == "'":
+            # Character literal such as '"' or '-': skip it whole
+            i += 3
+            continue
+        elif c == "-" and line.startswith("--", i):
+            return line[:i], line[i:]
+        i += 1
+    return line, ""
 
-    private_line_index = -1
-    for i, line in enumerate(uncommented_lines):
-        if re.search(r"\bprivate\b", line, re.IGNORECASE):
-            private_line_index = i
-            break
 
-    if private_line_index != -1:
-        # Find the column index of "private" in the uncommented line
-        private_match_in_uncommented = re.search(
-            r"\bprivate\b", uncommented_lines[private_line_index], re.IGNORECASE
-        )
-        col_index = private_match_in_uncommented.start()
+def strip_comments(text: str) -> str:
+    """
+    Remove comments, keeping every line (and line break) in place so that
+    positions reported against the stripped text match the original.
+    Trailing whitespace left behind is removed too.
+    """
+    lines = text.splitlines(keepends=True)
+    out = []
+    for line in lines:
+        body = line.rstrip("\r\n")
+        ending = line[len(body):]
+        code, _comment = _split_code_comment(body)
+        out.append(code.rstrip() + ending)
+    return "".join(out)
 
-        # Reconstruct the content up to the "private" keyword
-        result = ""
-        for i in range(private_line_index):
-            result += lines[i]
-        result += lines[private_line_index][:col_index]
-        return result
 
-    return "".join(lines)
+def _lower_outside_strings(code: str) -> str:
+    """Lower-case Ada code except inside string and character literals."""
+    out = []
+    i = 0
+    in_string = False
+    while i < len(code):
+        c = code[i]
+        if in_string:
+            out.append(c)
+            if c == '"':
+                if i + 1 < len(code) and code[i + 1] == '"':
+                    out.append('"')
+                    i += 2
+                    continue
+                in_string = False
+        elif c == '"':
+            in_string = True
+            out.append(c)
+        elif c == "'" and i + 2 < len(code) and code[i + 2] == "'":
+            out.append(code[i:i + 3])
+            i += 3
+            continue
+        else:
+            out.append(c.lower())
+        i += 1
+    return "".join(out)
+
+
+def cosmetic_key(text: str) -> str:
+    """
+    Normal form under which two specs are equal if they differ only in
+    comments, identifier casing (Ada is case-insensitive) and layout.
+    String and character literals keep their case.
+    """
+    code = _lower_outside_strings(strip_comments(text))
+    return re.sub(r"\s+", " ", code).strip()
+
+
+def _short_name(path: str) -> str:
+    """Parent folder and file name, for console output."""
+    return os.path.join(os.path.basename(os.path.dirname(path)),
+                        os.path.basename(path))
 
 
 def compare_spec_content(
     context: LasvContext,
     crate: str,
     version: str,
+    analyzer: str,
     path1: str,
     path2: str,
-    prompt_name: str = "detailed",
 ) -> SpecComparisonResult:
     """
-    Compare the content of two existing specification files using an LLM.
+    Compare two existing spec files: settle identical and cosmetic-only
+    pairs mechanically, otherwise ask the model (if any).
 
-    :param context: The application context for emitting changes.
-    :param path1: Absolute path to the old specification file.
-    :param path2: Absolute path to the new specification file.
-    :param prompt_name: Name of the prompt to use for LLM comparison.
-    :return: SpecComparisonResult with has_major, has_minor, sent_to_llm
+    :param analyzer: Key under which changes are stored.
+    :param path1: Path to the old specification file.
+    :param path2: Path to the new specification file.
     """
+    old_text = read_spec(path1)
+    new_text = read_spec(path2)
+
+    if old_text == new_text:
+        print(f"         Identical spec in {_short_name(path2)}")
+        return SpecComparisonResult(False, False, SpecStatus.IDENTICAL)
+    if cosmetic_key(old_text) == cosmetic_key(new_text):
+        print(f"         Cosmetic-only changes in {_short_name(path2)}")
+        return SpecComparisonResult(False, False, SpecStatus.COSMETIC)
+
     if not context.model:
-        return SpecComparisonResult(False, False, False)
+        return SpecComparisonResult(False, False, SpecStatus.NO_MODEL)
 
-    try:
-        if os.path.getsize(path1) > MAX_SPEC_BYTES:
-            print(colors.yellow(
-                f"         Skipping large spec (>64k): {os.path.basename(path1)}"
-            ))
-            return SpecComparisonResult(False, False, False)
-        if os.path.getsize(path2) > MAX_SPEC_BYTES:
-            print(colors.yellow(
-                f"         Skipping large spec (>64k): {os.path.basename(path2)}"
-            ))
-            return SpecComparisonResult(False, False, False)
-    except OSError as e:
+    old_code = strip_comments(old_text)
+    new_code = strip_comments(new_text)
+    if max(len(old_code), len(new_code)) > MAX_SPEC_BYTES:
         print(colors.yellow(
-            f"         Skipping spec due to size check error: {e}"
+            f"         Skipping large changed spec (>64k): "
+            f"{_short_name(path2)}"
         ))
-        return SpecComparisonResult(False, False, False)
-
-    spec1_public = _get_public_spec(path1)
-    spec2_public = _get_public_spec(path2)
-
-    if spec1_public == spec2_public:
-        # Include parent folder in the output
-        parent_folder = os.path.basename(os.path.dirname(path2))
-        filename = os.path.basename(path2)
-        print(f"         Identical spec in {parent_folder}/{filename}")
-        return SpecComparisonResult(False, False, False)
+        return SpecComparisonResult(False, False, SpecStatus.TOO_LARGE)
 
     response, usage = llm.query_model(
-        context.model, spec1_public, spec2_public, prompt_name
+        context.model, old_code, new_code, context.prompt_name
     )
-    base_model_name = context.model_key or context.model
-    analyzer_name = f"{base_model_name}({prompt_name})"
-    _total_spec_chars, _total_system_chars, total_cost = context.add_llm_usage(
-        crate,
-        version,
-        analyzer_name,
-        usage.spec_chars,
-        usage.system_chars,
-        usage.cost,
+    _, _, total_cost = context.add_llm_usage(
+        crate, version, analyzer,
+        usage.spec_chars, usage.system_chars, usage.cost,
     )
-    if usage.cost is None:
-        cost_text = "instant cost: N/A"
-    else:
-        cost_text = f"instant cost: ${usage.cost:.5f}"
-    if total_cost is None:
-        total_cost_text = "accumulated cost: N/A"
-    else:
-        total_cost_text = f"accumulated cost: ${total_cost:.5f}"
-    print(colors.lilac(f"         {cost_text}, {total_cost_text}"))
+    cost_text = ("instant cost: N/A" if usage.cost is None
+                 else f"instant cost: ${usage.cost:.5f}")
+    total_text = ("accumulated cost: N/A" if total_cost is None
+                  else f"accumulated cost: ${total_cost:.5f}")
+    print(colors.lilac(f"         {cost_text}, {total_text}"))
 
-    first_change = True
     has_major = False
     has_minor = False
     for line in response.splitlines():
         match = re.match(r"(MAJOR|minor) \((\d+), (\d+)\): (.*)", line)
-        if match:
-            # Print filename before the first change
-            if first_change:
-                parent_folder = os.path.basename(os.path.dirname(path2))
-                filename = os.path.basename(path2)
-                print(f"         {parent_folder}/{filename}:")
-                first_change = False
+        if not match:
+            continue
+        if not (has_major or has_minor):
+            print(f"         {_short_name(path2)}:")
+        severity_str, line_num, col_num, description = match.groups()
+        severity = (ChangeType.MAJOR if severity_str == "MAJOR"
+                    else ChangeType.MINOR)
+        if severity == ChangeType.MAJOR:
+            has_major = True
+        else:
+            has_minor = True
+        context.emit_change(
+            crate, version, analyzer,
+            ChangeInfo(severity, int(line_num), int(col_num),
+                       description, path2, path1),
+        )
 
-            severity_str, line_num, col_num, description = match.groups()
-            severity = (
-                ChangeType.MAJOR
-                if severity_str == "MAJOR"
-                else ChangeType.MINOR
-            )
-            if severity == ChangeType.MAJOR:
-                has_major = True
-            else:
-                has_minor = True
+    if not (has_major or has_minor):
+        print(f"         No semantic changes in {_short_name(path2)}")
 
-            # Store the full path for the change info (both old and new)
-            context.emit_change(
-                crate,
-                version,
-                analyzer_name,
-                ChangeInfo(
-                    severity,
-                    int(line_num),
-                    int(col_num),
-                    description,
-                    path2,
-                    path1,
-                ),
-            )
-
-    if first_change:
-        # Include parent folder in the output
-        parent_folder = os.path.basename(os.path.dirname(path2))
-        filename = os.path.basename(path2)
-        print(f"         No semantic changes in {parent_folder}/{filename}")
-        parent_folder = os.path.basename(os.path.dirname(path2))
-
-    return SpecComparisonResult(has_major, has_minor, True)
+    return SpecComparisonResult(has_major, has_minor, SpecStatus.SENT)
