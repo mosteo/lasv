@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Compare two consecutive versions of a crate using meld.
+Compare a release of a crate with its previous release using meld.
 
-This script takes a crate name and version, identifies the previous version
-from the releases folder on disk, and launches meld to compare the two version folders.
+The previous release is the one the stored diagnosis was made against
+(from_version in lasv.yaml), or else the one the index reports. Both
+are located as LASV stores them (alr get --dirname), and meld opens the
+crate's own folder, also for crates published from a subfolder of a
+shared repository.
 
 Usage:
-    python lasv_diff.py <crate_name> <version>
+    python lasv_diff.py <crate_name> <version> [--from <version>]
 
 Example:
     python lasv_diff.py hello 1.0.2
@@ -15,153 +18,76 @@ Example:
 
 import argparse
 import os
-import re
 import subprocess
 import sys
-from typing import Optional, List, Tuple
+from typing import Optional
+
+import yaml
+
+from lasv import releases
+from lasv.discovery import find_crate_root
 
 
-def parse_version(version_str: str) -> Tuple[int, ...]:
-    """
-    Parse a version string into a tuple of integers for comparison.
-    Handles versions like '1.0.2', '0.1.0', etc.
-    """
+def stored_previous_version(crate: str, version: str,
+                            context_file: str = "lasv.yaml"
+                            ) -> Optional[str]:
+    """The previous release recorded by the last diagnosis, if any."""
+    if not os.path.exists(context_file):
+        return None
+    with open(context_file, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    release = (data.get("crates", {}).get(crate, {}) or {}) \
+        .get("releases", {}).get(version, {}) or {}
+    return (release.get("diagnosis") or {}).get("from_version")
+
+
+def release_folder(crate: str, version: str) -> Optional[str]:
+    """The crate's folder inside a release on disk, or None."""
     try:
-        return tuple(int(x) for x in version_str.split('.'))
-    except (ValueError, AttributeError):
-        return (0,)
-
-
-def get_versions_from_disk(crate: str) -> List[Tuple[str, str]]:
-    """
-    Get all versions of a crate from the releases folder on disk.
-    Returns a list of tuples: (version_string, full_path)
-    Sorted by version in ascending order.
-    """
-    releases_dir = os.path.join("releases", crate)
-
-    if not os.path.exists(releases_dir):
-        return []
-
-    versions = []
-    # Pattern: {crate}_{version}_{hash}
-    pattern = re.compile(rf"^{re.escape(crate)}_(.+?)_[a-f0-9]+$")
-
-    for entry in os.listdir(releases_dir):
-        full_path = os.path.join(releases_dir, entry)
-        if os.path.isdir(full_path):
-            match = pattern.match(entry)
-            if match:
-                version = match.group(1)
-                versions.append((version, full_path))
-
-    # Sort by version
-    versions.sort(key=lambda x: parse_version(x[0]))
-
-    return versions
-
-
-def find_previous_version_on_disk(crate: str, version: str) -> Optional[Tuple[str, str]]:
-    """
-    Find the previous version of a crate before the given version,
-    using only information from the releases folder on disk.
-    Returns a tuple (version_string, full_path) or None if not found.
-    """
-    versions = get_versions_from_disk(crate)
-
-    if not versions:
+        path = releases.get_release_path(crate, version)
+    except (subprocess.CalledProcessError, FileNotFoundError):
         return None
-
-    target_version_tuple = parse_version(version)
-
-    # Find all versions less than the target version
-    previous_versions = [
-        (v, p) for v, p in versions
-        if parse_version(v) < target_version_tuple
-    ]
-
-    if not previous_versions:
+    if not os.path.isdir(path):
         return None
-
-    # Return the highest version that's still less than target
-    return previous_versions[-1]
+    return find_crate_root(path, crate) or path
 
 
-def find_version_path_on_disk(crate: str, version: str) -> Optional[str]:
-    """
-    Find the full path for a specific version on disk.
-    Returns the path or None if not found.
-    """
-    versions = get_versions_from_disk(crate)
-
-    for v, path in versions:
-        if v == version:
-            return path
-
-    return None
-
-
-def main():
+def main() -> None:
     """Main entry point for lasv_diff."""
     parser = argparse.ArgumentParser(
-        description="Compare two consecutive versions of a crate using meld."
+        description="Compare a release with its previous one using meld."
     )
+    parser.add_argument("crate", help="Name of the crate to compare.")
+    parser.add_argument("version", help="Version to compare.")
     parser.add_argument(
-        "crate",
-        help="Name of the crate to compare."
-    )
-    parser.add_argument(
-        "version",
-        help="Version to compare (will find the previous version automatically)."
+        "--from", dest="from_version",
+        help="Previous version (default: stored diagnosis, then index)."
     )
     args = parser.parse_args()
 
-    crate_name = args.crate
-    current_version = args.version
-
-    # Check if releases folder exists
-    releases_dir = os.path.join("releases", crate_name)
-    if not os.path.exists(releases_dir):
-        print(f"Error: Releases folder not found: {releases_dir}")
-        print(f"No releases for crate '{crate_name}' found on disk.")
+    previous = (args.from_version
+                or stored_previous_version(args.crate, args.version)
+                or releases.find_previous_version(args.crate,
+                                                  args.version))
+    if previous is None:
+        print(f"Error: no release of {args.crate} before {args.version}.")
         sys.exit(1)
 
-    # Find the current version path on disk
-    print(f"Looking for {crate_name} version {current_version} on disk...")
-    curr_path = find_version_path_on_disk(crate_name, current_version)
+    old = release_folder(args.crate, previous)
+    new = release_folder(args.crate, args.version)
+    for version, folder in ((previous, old), (args.version, new)):
+        if folder is None:
+            print(f"Error: {args.crate}={version} is not on disk "
+                  "(retrieve it with lasv_main.py --find-pairs).")
+            sys.exit(1)
 
-    if curr_path is None:
-        print(f"Error: Version {current_version} not found on disk for crate '{crate_name}'.")
-        print(f"Available versions:")
-        versions = get_versions_from_disk(crate_name)
-        for v, _ in versions:
-            print(f"  - {v}")
-        sys.exit(1)
-
-    print(f"Found current version: {curr_path}")
-
-    # Find the previous version
-    print(f"Finding previous version for {crate_name} < {current_version}...")
-    prev_result = find_previous_version_on_disk(crate_name, current_version)
-
-    if prev_result is None:
-        print(f"Error: No previous version found on disk for {crate_name} < {current_version}.")
-        sys.exit(1)
-
-    previous_version, prev_path = prev_result
-    print(f"Found previous version: {previous_version}")
-
-    # Launch meld
-    print(f"\nLaunching meld to compare:")
-    print(f"  Previous: {prev_path}")
-    print(f"  Current:  {curr_path}")
-    print()
-
+    print(f"Comparing {args.crate} {previous} -> {args.version}:")
+    print(f"  Previous: {old}")
+    print(f"  Current:  {new}")
     try:
-        subprocess.run(["meld", prev_path, curr_path], check=True)
+        subprocess.run(["meld", old, new], check=True)
     except FileNotFoundError:
         print("Error: 'meld' command not found.")
-        print("Please install meld: sudo apt install meld")
         sys.exit(1)
     except subprocess.CalledProcessError as e:
         print(f"Error running meld: {e}")

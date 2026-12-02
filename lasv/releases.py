@@ -38,7 +38,31 @@ def get_release_path(crate: str, version: str) -> str:
         text=True,
         check=True
     )
-    return os.path.join("releases", crate, result.stdout.strip())
+    return resolve_release_dir(crate, result.stdout.strip())
+
+
+def resolve_release_dir(crate: str, dirname: str) -> str:
+    """
+    Map alr's dirname for a release to its folder under releases/<crate>.
+    Recent alr versions append the crate's subfolder for crates published
+    from a shared repository ("repo_abc_123/./sub/"): only the top folder
+    is ours. Releases downloaded by older alr versions use another name
+    for the same checkout ("repo_123"); they are found by the trailing
+    commit or archive hash, so they need not be downloaded again.
+    """
+    top = dirname.replace("\\", "/").split("/")[0]
+    crate_dir = os.path.join("releases", crate)
+    path = os.path.join(crate_dir, top)
+    if os.path.exists(path) or not os.path.isdir(crate_dir):
+        return path
+    suffix = top.rsplit("_", 1)[-1]
+    if len(suffix) < 8:
+        return path
+    matches = sorted(d for d in os.listdir(crate_dir)
+                     if d.endswith("_" + suffix)
+                     and os.path.isdir(os.path.join(crate_dir, d)))
+    return os.path.join(crate_dir, matches[0]) if len(matches) == 1 \
+        else path
 
 
 def is_private_package(spec_path: str) -> bool:

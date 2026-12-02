@@ -55,8 +55,11 @@ Audit findings (paper/plan/code-audit.md):
       residual risk: same-named different type, missed old spec (C2)
 - [x] NONE bump gives n/a, not strict (C8)
 - [x] One model-run path for CLI and viewer; viewer loads config (D2)
-- [ ] lasv_diff uses stored from_version (D3); check binary detection
-      (D4); small fixes (D5)
+- [x] lasv_diff uses stored from_version, then the index; opens the
+      crate's own folder (D3)
+- [x] Release folders resolved across alr naming formats (alr 3.0 adds
+      the subfolder; old downloads found by hash, no re-download)
+- [ ] Check binary detection (D4); small fixes (D5)
 
 ## Evaluation (paper/plan/roadmap-jsa.md)
 - [x] Cost of full pass estimated (roadmap §1; naive ~$400-600 frontier)

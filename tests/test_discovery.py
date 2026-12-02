@@ -131,3 +131,21 @@ def test_missing_declared_gpr_falls_back_to_crate_gpr(tmp_path):
     found = discover_specs(str(rel), "c")
     assert found.method == "gpr"
     assert list(found.specs) == ["c.ads"]
+
+
+def test_release_dir_from_new_and_old_alr_names(tmp_path, monkeypatch):
+    from lasv import releases  # pylint: disable=import-outside-toplevel
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "releases" / "ado_mysql" / "ada_ado_9071ae7c").mkdir(
+        parents=True)
+    (tmp_path / "releases" / "hello" / "hello_1.0.0_abcdef12").mkdir(
+        parents=True)
+    assert releases.resolve_release_dir(
+        "ado_mysql", "ada_ado_6880300b_9071ae7c/./mysql/") == \
+        "releases/ado_mysql/ada_ado_9071ae7c"
+    assert releases.resolve_release_dir(
+        "hello", "hello_1.0.0_abcdef12") == \
+        "releases/hello/hello_1.0.0_abcdef12"
+    assert releases.resolve_release_dir(
+        "hello", "hello_1.0.1_99999999") == \
+        "releases/hello/hello_1.0.1_99999999"
