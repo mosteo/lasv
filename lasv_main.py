@@ -22,7 +22,8 @@ from lasv import agreement
 from lasv import census
 from lasv import crates
 from lasv.context import (
-    CostLimitReached, LasvContext, normalize_model_name, fix_context_data)
+    ContextLocked, CostLimitReached, LasvContext, normalize_model_name,
+    fix_context_data)
 
 
 def lasv_main() -> None:
@@ -111,6 +112,11 @@ def lasv_main() -> None:
     args = parser.parse_args()
 
     context = LasvContext()
+    try:
+        context.lock()
+    except ContextLocked as e:
+        print(f"Error: {e}")
+        sys.exit(1)
     context.load()
     context.load_config()
 

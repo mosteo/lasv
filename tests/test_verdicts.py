@@ -216,3 +216,22 @@ def test_hybrid_queries_only_the_residue(tmp_path, context, monkeypatch):
     assert len(queried) == 1 and "range 1 .. 5" in queried[0]
     assert diag["spec_status_counts"] == {"ruled": 1, "sent": 1}
     assert diag["compliant"] == "no"
+
+
+def test_context_lock(tmp_path, context):
+    from lasv.context import (  # pylint: disable=import-outside-toplevel
+        ContextLocked, LasvContext)
+    context.lock()
+    other = LasvContext(filename=context.filename)
+    # Same process holds it: simulate another live process
+    lock_file = tmp_path / "lasv.yaml.lock"
+    lock_file.write_text("1")          # pid 1 is always alive
+    try:
+        other.lock()
+        assert False, "expected ContextLocked"
+    except ContextLocked:
+        pass
+    lock_file.write_text("999999999")  # no such process: taken over
+    other.lock()
+    other.unlock()
+    assert not lock_file.exists()

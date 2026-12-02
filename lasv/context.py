@@ -2,6 +2,7 @@
 Shared context and type definitions for LASV.
 """
 
+import atexit
 import datetime
 import functools
 import hashlib
@@ -21,6 +22,21 @@ from lasv.llm import Endpoint, LlmUsage
 
 class CostLimitReached(Exception):
     """The run reached its cost ceiling; stop cleanly."""
+
+
+class ContextLocked(Exception):
+    """Another live LASV process is using the same context file."""
+
+
+def _process_alive(pid: int) -> bool:
+    """True if a process with this id exists."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 @functools.cache
@@ -152,6 +168,43 @@ class LasvContext:
         self.max_unknown_costs = 3
         self.run_cost = 0.0
         self.unknown_costs = 0
+
+    def lock(self) -> None:
+        """
+        Take an exclusive lock on the context file for this process, so
+        that two runs cannot overwrite each other's results. A lock left
+        by a process that no longer exists is taken over.
+        """
+        lock_file = self.filename + ".lock"
+        while True:
+            try:
+                fd = os.open(lock_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                try:
+                    with open(lock_file, encoding="utf-8") as f:
+                        pid = int(f.read().strip() or 0)
+                except (OSError, ValueError):
+                    pid = 0
+                if pid and _process_alive(pid):
+                    raise ContextLocked(
+                        f"{self.filename} is in use by process {pid} "
+                        f"(remove {lock_file} if that is wrong)") from None
+                os.remove(lock_file)
+                continue
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(str(os.getpid()))
+            atexit.register(self.unlock)
+            return
+
+    def unlock(self) -> None:
+        """Release the lock taken by this process, if any."""
+        lock_file = self.filename + ".lock"
+        try:
+            with open(lock_file, encoding="utf-8") as f:
+                if f.read().strip() == str(os.getpid()):
+                    os.remove(lock_file)
+        except OSError:
+            pass
 
     def load(self) -> dict:
         """Load context from YAML file."""

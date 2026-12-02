@@ -61,3 +61,10 @@ All eight study candidates have ZDR endpoints with structured outputs
 Start/stop: `~/.cache/lm-studio/bin/lms server start`, `lms load
 inkling-2-mini --gpu max --context-length 32768 -y`, `lms unload --all`,
 `lms server stop`.
+
+LASV end to end on adabots (13 pairs, prompt "structured", 2 Dec 2026):
+gpt-oss-120b (OpenRouter ZDR) and inkling-2-mini (local) agree on every
+verdict both produced (4 non-compliant minor releases). Inkling took 47 s
+per query on average (max 124 s, long reasoning); gpt-oss cost $0.0075
+for the crate, $0.0047 with --hybrid (5 of 10 changed specs settled by
+the rule-based detector, same verdicts).
