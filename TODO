@@ -42,7 +42,8 @@ Audit findings (paper/plan/code-audit.md):
 
 ## Evaluation (paper/plan/roadmap-jsa.md)
 - [x] Cost of full pass estimated (roadmap §1; naive ~$400-600 frontier)
-- [ ] Census refresh
+- [ ] Census refresh: population is 750 pairs (240 crates, 990
+      releases); only 479 were downloaded so far, fetch the rest
 - [ ] Ground truth: ~120 mutation pairs + ~80 human-labeled diffs
 - [ ] Codebook: decide how to label an added defaulted parameter
       (compatible for calls, breaks renamings and access-to-subprogram,
@@ -51,7 +52,7 @@ Audit findings (paper/plan/code-audit.md):
 - [ ] Paper: "lax" is SemVer-compliant, never a violation (C7)
 - [ ] Pilot: pick frontier / cheap / open-weights model (models.md)
 - [ ] Main runs: minor+patch k=3, majors k=1
-- [ ] Structural differ (libadalang, sound rules + abstain), as
+- [ ] Rule-based detector (libadalang, sound rules + abstain), as
       analyzer `lal`; coverage = RQ1 (roadmap Step 3)
 - [ ] Witnesses for flagged violations
 - [ ] Accuracy

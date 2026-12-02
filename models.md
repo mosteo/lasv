@@ -48,7 +48,7 @@ functions added), JSON schema via `response_format`, two runs each:
 Both found exactly the three additions with correct lines. Reasoning
 took 900-2,400 tokens per request. Category/entity fields were sloppy
 (type_definition, subtype_range for added functions) in one run each:
-validate them, and keep the differ as the source of categories where it
+validate them, and keep the detector as the source of categories where it
 rules. Inkling 2 Mini is the iteration model; it is also on OpenRouter
 ZDR at 0.04/0.15 (PrimeIntellect), so local and remote tests match.
 
