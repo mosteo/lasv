@@ -151,7 +151,7 @@ def test_structured_prompt_retries_once(tmp_path, context, monkeypatch):
                '"description": "New object X"}]}']
     sent = []
 
-    def fake_query(model, old, new, prompt_name, endpoint=None):
+    def fake_query(_model, _old, new, _prompt_name, _endpoint=None):
         sent.append(new)
         return replies[len(sent) - 1], specs.llm.LlmUsage(1, 1, 0.0)
 
