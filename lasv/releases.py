@@ -186,10 +186,14 @@ def compare_specs(
     if diagnosis is not None:
         diagnosis["all_specs"] = sum(counts.values()) == len(names)
         diagnosis["specs_total"] = len(names)
-        diagnosis["specs_analyzed"] = counts.get(SpecStatus.SENT.value, 0)
+        diagnosis["specs_analyzed"] = (
+            counts.get(SpecStatus.SENT.value, 0)
+            + counts.get(SpecStatus.SUSPECT.value, 0))
         diagnosis["spec_status_counts"] = counts
         diagnosis["specs_too_large"] = counts.get(
             SpecStatus.TOO_LARGE.value, 0)
+        diagnosis["specs_suspect"] = counts.get(
+            SpecStatus.SUSPECT.value, 0)
         diagnosis["spec_discovery"] = {"old": old.method,
                                        "new": new.method}
         if old.collisions or new.collisions:

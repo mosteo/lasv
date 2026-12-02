@@ -379,11 +379,13 @@ class LasvContext:
         )
         decisive = (compliance == Compliance.NO or
                     (bump_type == BumpType.MAJOR and bool(major_changes)))
-        if diag.get('specs_too_large', 0) and not decisive \
+        unanalyzed = (diag.get('specs_too_large', 0)
+                      + diag.get('specs_suspect', 0))
+        if unanalyzed and not decisive \
                 and compliance != Compliance.NOT_APPLICABLE:
             compliance = Compliance.INCOMPLETE
-            reason = (f"{diag['specs_too_large']} changed spec(s) too "
-                      "large to analyze.")
+            reason = (f"{unanalyzed} changed spec(s) not analyzed (too "
+                      "large or unparseable reply).")
 
         diag['compliant'] = compliance.value
         if compliance == Compliance.NO:

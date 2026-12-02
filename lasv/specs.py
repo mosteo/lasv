@@ -23,6 +23,7 @@ class SpecStatus(Enum):
     NO_MODEL = "no_model"        # content differs, but no model given
     TOO_LARGE = "too_large"      # changed, but above MAX_SPEC_BYTES
     SENT = "sent"                # changed, sent to the model
+    SUSPECT = "suspect"          # sent, but the reply could not be parsed
 
 
 @dataclass
@@ -35,7 +36,7 @@ class SpecComparisonResult:
     @property
     def sent_to_llm(self) -> bool:
         """True if the model was queried for this spec."""
-        return self.status == SpecStatus.SENT
+        return self.status in (SpecStatus.SENT, SpecStatus.SUSPECT)
 
 
 def read_spec(path: str) -> str:
@@ -134,6 +135,32 @@ def cosmetic_key(text: str) -> str:
     return re.sub(r"\s+", " ", code).strip()
 
 
+# One reported change, tolerating spacing and light markdown around the
+# protocol "MAJOR (line, col): description"
+CHANGE_LINE = re.compile(
+    r"^\s*(?:[-*]\s*)?\**(MAJOR|minor)\**\s*"
+    r"\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*:\s*(.*)$")
+
+
+def parse_reply(reply: str) -> tuple[list[tuple[str, int, int, str]], int]:
+    """
+    Parse a model reply into (severity, line, col, description) tuples.
+    Also returns the number of non-empty lines that are neither a
+    change nor the NONE token: unparsed text that may hide changes.
+    """
+    changes = []
+    unparsed = 0
+    for line in reply.splitlines():
+        match = CHANGE_LINE.match(line)
+        if match:
+            severity, line_num, col_num, description = match.groups()
+            changes.append((severity, int(line_num), int(col_num),
+                            description.strip()))
+        elif line.strip() and line.strip().upper() != "NONE":
+            unparsed += 1
+    return changes, unparsed
+
+
 def _short_name(path: str) -> str:
     """Parent folder and file name, for console output."""
     return os.path.join(os.path.basename(os.path.dirname(path)),
@@ -194,28 +221,24 @@ def compare_spec_content(
                   else f"accumulated cost: ${total_cost:.5f}")
     print(colors.lilac(f"         {cost_text}, {total_text}"))
 
-    has_major = False
-    has_minor = False
-    for line in response.splitlines():
-        match = re.match(r"(MAJOR|minor) \((\d+), (\d+)\): (.*)", line)
-        if not match:
-            continue
-        if not (has_major or has_minor):
-            print(f"         {_short_name(path2)}:")
-        severity_str, line_num, col_num, description = match.groups()
+    changes, unparsed = parse_reply(response)
+    if changes:
+        print(f"         {_short_name(path2)}:")
+    for severity_str, line_num, col_num, description in changes:
         severity = (ChangeType.MAJOR if severity_str == "MAJOR"
                     else ChangeType.MINOR)
-        if severity == ChangeType.MAJOR:
-            has_major = True
-        else:
-            has_minor = True
         context.emit_change(
             crate, version, analyzer,
-            ChangeInfo(severity, int(line_num), int(col_num),
-                       description, path2, path1),
+            ChangeInfo(severity, line_num, col_num, description,
+                       path2, path1),
         )
+    has_major = any(c[0] == "MAJOR" for c in changes)
+    has_minor = any(c[0] == "minor" for c in changes)
 
-    if not (has_major or has_minor):
+    if unparsed and not changes:
+        print(colors.yellow(f"         Unparseable reply ({unparsed} "
+                            f"lines) for {_short_name(path2)}"))
+        return SpecComparisonResult(False, False, SpecStatus.SUSPECT)
+    if not changes:
         print(f"         No semantic changes in {_short_name(path2)}")
-
     return SpecComparisonResult(has_major, has_minor, SpecStatus.SENT)

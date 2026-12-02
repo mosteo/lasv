@@ -102,3 +102,25 @@ def test_large_changed_spec_is_skipped(tmp_path, context, monkeypatch):
                      "package A is X : Integer; end A;\n")
     result = specs.compare_spec_content(context, "c", "1.1.0", "x", old, new)
     assert result.status == SpecStatus.TOO_LARGE
+
+
+def test_parse_reply_tolerates_format_variations():
+    reply = ("MAJOR (22,1): removed constant Default_Port\n"
+             "- **minor** ( 3 , 4 ) : added Peek\n"
+             "NONE\n")
+    changes, unparsed = specs.parse_reply(reply)
+    assert [c[:3] for c in changes] == [("MAJOR", 22, 1), ("minor", 3, 4)]
+    assert unparsed == 0
+
+
+def test_unparseable_reply_is_suspect(tmp_path, context, monkeypatch):
+    monkeypatch.setattr(specs.llm, "query_model",
+                        lambda *a: ("The API changed a lot.",
+                                    specs.llm.LlmUsage(1, 1, 0.0)))
+    context.model = "some/model"
+    context.start_diagnosis("c", "1.1.0", "an")
+    old, new = _pair(tmp_path, "package A is end A;\n",
+                     "package A is X : Integer; end A;\n")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "an",
+                                        old, new)
+    assert result.status == SpecStatus.SUSPECT
