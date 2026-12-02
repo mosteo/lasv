@@ -19,8 +19,10 @@
       providers ignore the schema), local validation, one retry, else
       suspect; contract rules in prompt
 - [ ] Switch config.yaml to prompt: structured for the study
-- [ ] --repetitions + agreement summary
-- [ ] --census
+- [x] --repetitions N (keys model(prompt)#k) + --agreement summary
+      (flips, no-majority, Fleiss kappa)
+- [x] --census: per-pair CSV (spec statuses, discovery method, chars
+      raw/stripped, missing releases) and totals per bump, no model
 - [x] Minimal tests: normalization, discovery, bump detection, verdicts
       (tests/, run with pytest; reply parsing waits for JSON output)
 - [ ] Add a pytest step to .github/workflows/pylint.yml

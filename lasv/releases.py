@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import subprocess
-from typing import Optional
+from typing import Iterator, Optional
 
 import semver
 
@@ -75,47 +75,56 @@ def is_private_package(spec_path: str) -> bool:
     return False
 
 
+def classify_file_level(
+    path1: Optional[str], path2: Optional[str],
+) -> Optional[tuple[SpecStatus, Optional[ChangeType], str]]:
+    """
+    Settle a spec pair without looking at its content when possible:
+    added, removed, private in both, or privacy changed. Returns the
+    status, the change to report (if any) and its description, or None
+    when the content must be compared.
+    """
+    if path1 is None and path2 is not None:
+        if is_private_package(path2):
+            return SpecStatus.PRIVATE, None, ""
+        return (SpecStatus.ADDED, ChangeType.MINOR,
+                f"Public spec file added: {os.path.basename(path2)}")
+    if path2 is None and path1 is not None:
+        if is_private_package(path1):
+            return SpecStatus.PRIVATE, None, ""
+        return (SpecStatus.REMOVED, ChangeType.MAJOR,
+                f"Public spec file removed: {os.path.basename(path1)}")
+    assert path1 is not None and path2 is not None
+    private1 = is_private_package(path1)
+    private2 = is_private_package(path2)
+    if private1 and private2:
+        return SpecStatus.PRIVATE, None, ""
+    if private1:
+        return (SpecStatus.ADDED, ChangeType.MINOR, "Public spec file "
+                f"added: {os.path.basename(path2)} (was private)")
+    if private2:
+        return (SpecStatus.REMOVED, ChangeType.MAJOR, "Public spec file "
+                f"removed: {os.path.basename(path2)} (now private)")
+    return None
+
+
 def _file_level_change(
     context: LasvContext, crate: str, version: str, analyzer: str,
     path1: Optional[str], path2: Optional[str],
 ) -> Optional[SpecComparisonResult]:
     """
-    Settle a spec pair without looking at its content when possible:
-    added, removed, private in both, or privacy changed. Returns None
-    when the content must be compared.
+    Record the file-level change of a spec pair, if it has one (see
+    classify_file_level). Returns None when the content must be compared.
     """
-    def emit(kind: ChangeType, text: str) -> None:
+    settled = classify_file_level(path1, path2)
+    if settled is None:
+        return None
+    status, kind, text = settled
+    if kind is not None:
         context.emit_change(crate, version, analyzer, ChangeInfo(
             kind, 0, 0, text, path2 or "", path1 or ""))
-
-    if path1 is None and path2 is not None:
-        if is_private_package(path2):
-            return SpecComparisonResult(False, False, SpecStatus.PRIVATE)
-        emit(ChangeType.MINOR,
-             f"Public spec file added: {os.path.basename(path2)}")
-        return SpecComparisonResult(False, True, SpecStatus.ADDED)
-
-    if path2 is None and path1 is not None:
-        if is_private_package(path1):
-            return SpecComparisonResult(False, False, SpecStatus.PRIVATE)
-        emit(ChangeType.MAJOR,
-             f"Public spec file removed: {os.path.basename(path1)}")
-        return SpecComparisonResult(True, False, SpecStatus.REMOVED)
-
-    assert path1 is not None and path2 is not None
-    private1 = is_private_package(path1)
-    private2 = is_private_package(path2)
-    if private1 and private2:
-        return SpecComparisonResult(False, False, SpecStatus.PRIVATE)
-    if private1 and not private2:
-        emit(ChangeType.MINOR, "Public spec file added: "
-             f"{os.path.basename(path2)} (was private)")
-        return SpecComparisonResult(False, True, SpecStatus.ADDED)
-    if private2 and not private1:
-        emit(ChangeType.MAJOR, "Public spec file removed: "
-             f"{os.path.basename(path2)} (now private)")
-        return SpecComparisonResult(True, False, SpecStatus.REMOVED)
-    return None
+    return SpecComparisonResult(kind == ChangeType.MAJOR,
+                                kind == ChangeType.MINOR, status)
 
 
 def _decided(bump_type: Optional[BumpType], has_major: bool,
@@ -327,8 +336,40 @@ def analyze_release_with_model(
 
     context.model = model
     context.model_key = normalize_model_name(model)
-    return run_diagnosis(context, crate, v1, version,
-                         context.analyzer_key(), redo)
+    done = False
+    for key in context.analyzer_keys():
+        done = run_diagnosis(context, crate, v1, version, key, redo) or done
+    return done
+
+
+def iter_pairs(crate: str, last_version: str
+               ) -> Iterator[tuple[str, str, BumpType]]:
+    """
+    Consecutive post-1.0 release pairs (v1, v2, bump) of a crate, newest
+    first, as known to the current index. Pairs whose older release is
+    0.x are skipped: SemVer exempts initial development.
+    """
+    v2 = fix_version(last_version)
+    while True:
+        v1 = find_previous_version(crate, v2)
+        if v1 is None:
+            return
+        if is_pre_1_0(v1):
+            print(f"   Skipping pair {v1} -> {v2} (v1 is pre-1.0.0)")
+        else:
+            try:
+                bump = _detect_version_bump(semver.Version.parse(v1),
+                                            semver.Version.parse(v2))
+            except ValueError:
+                bump = BumpType.NONE
+            yield v1, v2, bump
+        v2 = v1
+
+
+def is_source_crate(context: LasvContext, crate: str) -> bool:
+    """False for binary and external crates, which have no sources."""
+    info = context.data["crates"].get(crate, {}) or {}
+    return not (info.get("external", False) or info.get("binary", False))
 
 
 def find_pairs(
@@ -338,45 +379,26 @@ def find_pairs(
     """
     Find the pairs of consecutive post-1.0 releases of a crate, newest
     first, retrieve their sources and (unless find_pairs_only) diagnose
-    them. Without context.all_releases, only the newest pair of each
-    bump type is processed. Returns (pairs, major, minor, patch).
+    them, once per repetition for models. Without context.all_releases,
+    only the newest pair of each bump type is processed. Returns
+    (pairs, major, minor, patch).
     """
     counts = {BumpType.MAJOR: 0, BumpType.MINOR: 0, BumpType.PATCH: 0}
     found_count = 0
 
-    crate_info = context.data["crates"].get(crate, {})
-    if crate_info.get("external", False) or crate_info.get("binary", False):
+    if not is_source_crate(context, crate):
         print("   Skipping: non-source crate.")
         return (0, 0, 0, 0)
 
-    v2 = fix_version(crate_info.get("last_version"))
-    while True:
-        v1 = find_previous_version(crate, v2)
-        if v1 is None:
-            if found_count == 0:
-                print(f"   No release <{v2} found.")
-            break
-
-        if is_pre_1_0(v1):
-            print(f"   Skipping pair {v1} -> {v2} (v1 is pre-1.0.0)")
-            v2 = v1
-            continue
-
-        try:
-            bump_type = _detect_version_bump(semver.Version.parse(v1),
-                                             semver.Version.parse(v2))
-        except ValueError:
-            bump_type = BumpType.NONE
-
+    last_version = context.data["crates"][crate].get("last_version")
+    for v1, v2, bump_type in iter_pairs(crate, last_version):
         if not context.all_releases:
             if bump_type not in counts:
-                v2 = v1
                 continue
             if counts[bump_type] > 0:
                 print(colors.lilac(
                     f"   Skipping pair {v1} -> {v2} "
                     f"({bump_type.value} bump already processed)"))
-                v2 = v1
                 continue
 
         if bump_type in counts:
@@ -398,15 +420,16 @@ def find_pairs(
             run_diagnosis(context, crate, v1, v2, FILES_ANALYZER, redo)
             context.model = saved_model
             if context.model:
-                run_diagnosis(context, crate, v1, v2,
-                              context.analyzer_key(), redo)
+                for key in context.analyzer_keys():
+                    run_diagnosis(context, crate, v1, v2, key, redo)
 
         if not context.all_releases and all(counts.values()):
             print(colors.yellow(
                 "   Stopping early: first major, minor, and patch bumps "
                 "processed."))
             break
-        v2 = v1
 
+    if found_count == 0:
+        print("   No post-1.0 release pairs found.")
     return (found_count, counts[BumpType.MAJOR], counts[BumpType.MINOR],
             counts[BumpType.PATCH])

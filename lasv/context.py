@@ -146,6 +146,7 @@ class LasvContext:
         self.prompt_name: str = "detailed"  # Default prompt name
         self.endpoints: dict[str, Endpoint] = {}
         self.max_cost: float | None = None
+        self.repetitions = 1
         self.max_unknown_costs = 3
         self.run_cost = 0.0
         self.unknown_costs = 0
@@ -226,6 +227,15 @@ class LasvContext:
         normalized model name plus the prompt actually used.
         """
         return f"{self.model_key or self.model}({self.prompt_name})"
+
+    def analyzer_keys(self) -> list[str]:
+        """
+        Keys of all repetitions of the current model: the plain key for
+        the first, then key#2, key#3, ...
+        """
+        base = self.analyzer_key()
+        return [base] + [f"{base}#{k}"
+                         for k in range(2, self.repetitions + 1)]
 
     def get_diagnosis(self, crate: str, version: str,
                       analyzer: str) -> dict | None:

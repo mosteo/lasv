@@ -18,6 +18,8 @@ import os
 import sys
 import argparse
 
+from lasv import agreement
+from lasv import census
 from lasv import crates
 from lasv.context import (
     CostLimitReached, LasvContext, normalize_model_name, fix_context_data)
@@ -66,6 +68,24 @@ def lasv_main():
         help="Analyze all specs (else stop once contract confirmed/broken)."
     )
     parser.add_argument(
+        "--repetitions",
+        type=int,
+        default=1,
+        help="Diagnose each pair this many times per model (keys "
+             "model(prompt), model(prompt)#2, ...)."
+    )
+    parser.add_argument(
+        "--agreement",
+        action="store_true",
+        help="Print the agreement of repeated diagnoses and exit."
+    )
+    parser.add_argument(
+        "--census",
+        action="store_true",
+        help="Count pairs and spec changes without any model (releases "
+             "must be on disk), write census.csv and exit."
+    )
+    parser.add_argument(
         "--max-cost",
         type=float,
         help="Stop cleanly once this run has spent this many USD "
@@ -81,6 +101,19 @@ def lasv_main():
     context = LasvContext()
     context.load()
     context.load_config()
+
+    if args.agreement:
+        agreement.print_summary(context)
+        return
+
+    if args.census:
+        if not args.crate:
+            crates.list_crates(context)
+        else:
+            crates.list_crate(context, args.crate)
+        census.run_census(context, [args.crate] if args.crate
+                          else sorted(context.data['crates']))
+        return
 
     if args.fix:
         fixed_count = fix_context_data(context)
@@ -101,6 +134,7 @@ def lasv_main():
     context.all_releases = args.all_releases
     context.all_specs = args.all_specs
     context.max_cost = args.max_cost
+    context.repetitions = max(1, args.repetitions)
 
     if args.crate:
         print(f"Processing only crate: {args.crate}")
@@ -118,6 +152,8 @@ def lasv_main():
         print(f"Stopped: {e}")
         sys.exit(3)
     context.save()
+    if context.repetitions > 1:
+        agreement.print_summary(context)
     if context.model:
         print(f"Run cost: ${context.run_cost:.4f}"
               + (f" ({context.unknown_costs} queries without cost)"
