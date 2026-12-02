@@ -48,6 +48,8 @@ Audit findings (paper/plan/code-audit.md):
 - [x] Per-model endpoints in config.yaml (OpenRouter default, LM Studio)
 - [x] Lock on lasv.yaml: a second run refuses to start (stale locks
       taken over); concurrent runs had overwritten each other
+- [x] Saves: C YAML dumper, checkpoints at most every 60 s, final
+      save at exit (12 MB file took ~10 s per save before)
 - [x] HTTP status shown; no retry on 400/401/402/403/404; LlmError
       instead of sys.exit; timeout 300 s (D1, item 9)
 - [x] Prompt "structured": generic formals, subprogram specs, renamings
