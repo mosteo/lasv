@@ -77,3 +77,12 @@ def test_origin_is_binary():
     assert origin_is_binary({"binary": True, "url": "x"})
     assert not origin_is_binary({"case(os)": {"linux": {"url": "src"}}})
     assert not origin_is_binary("git+https://x@abc")
+
+
+def test_empty_alr_show_means_external(context, monkeypatch):
+    import subprocess  # pylint: disable=import-outside-toplevel
+    from lasv import crates  # pylint: disable=import-outside-toplevel
+    monkeypatch.setattr(crates.subprocess, "run", lambda *a, **k:
+                        subprocess.CompletedProcess(a, 0, "", ""))
+    crates.list_crate(context, "curl")
+    assert context.data["crates"]["curl"]["external"] is True

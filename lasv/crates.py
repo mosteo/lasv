@@ -4,7 +4,7 @@ This module handles the listing and processing of Alire crates.
 import subprocess
 import json
 from tqdm import tqdm
-from lasv.context import LasvContext
+from lasv.context import CostLimitReached, LasvContext
 from lasv import releases
 from lasv import colors
 
@@ -63,7 +63,8 @@ def list_crate(context: 'LasvContext', crate_name: str) -> None:
             print(f"Error checking crate {crate_name}: {e}")
     except (FileNotFoundError, json.JSONDecodeError) as e:
         output = show_result.stdout if show_result else ''
-        if 'external' in output:
+        # alr prints nothing (exit 0) for crates defined only externally
+        if output.strip() == '' or 'external' in output:
             is_external = True
         else:
             print(f"Error checking crate {crate_name}: {e}")
@@ -149,6 +150,7 @@ def process(
         return
 
     total_pairs = 0
+    failed: list[str] = []
     total_major = 0
     total_minor = 0
     total_patch = 0
@@ -158,13 +160,24 @@ def process(
             print(f"Skipping crate in blacklist: {crate}")
             continue
         print(f"Processing crate: {colors.crate(crate)}")
-        pairs, major, minor, patch = releases.find_pairs(
-            context, crate, find_pairs_only=find_pairs, redo=redo)
+        try:
+            pairs, major, minor, patch = releases.find_pairs(
+                context, crate, find_pairs_only=find_pairs, redo=redo)
+        except CostLimitReached:
+            raise
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            # One crate's unexpected failure must not end a long run
+            print(colors.red(f"   Error processing {crate}: {e!r}"))
+            failed.append(crate)
+            continue
         total_pairs += pairs
         total_major += major
         total_minor += minor
         total_patch += patch
 
+    if failed:
+        print(colors.red(f"{len(failed)} crate(s) failed: "
+                         f"{', '.join(failed)}"))
     print(f"Total release pairs: {total_pairs} ({total_major} major, "
           f"{total_minor} minor, {total_patch} patch)")
     failures = context.retrieve_failures()

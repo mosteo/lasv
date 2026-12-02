@@ -417,6 +417,9 @@ def find_pairs(
         return (0, 0, 0, 0)
 
     last_version = context.data["crates"][crate].get("last_version")
+    if not last_version:
+        print("   Skipping: no release known for this crate.")
+        return (0, 0, 0, 0)
     for v1, v2, bump_type in iter_pairs(crate, last_version):
         if not context.all_releases:
             if bump_type not in counts:
