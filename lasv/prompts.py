@@ -41,6 +41,94 @@ worked correctly with the OLD spec would still compile and work correctly with
 the NEW spec without any changes, given Ada language rules.
 """
 
+# Change categories shared by the JSON reply schema, the labelling
+# codebook and the mutation catalogue
+CATEGORIES = [
+    "declaration_removed", "declaration_added", "parameter_type",
+    "parameter_mode", "defaulted_parameter", "generic_formal",
+    "type_definition", "subtype_range", "contract_aspect", "renaming",
+    "deprecation", "other",
+]
+
+STRUCTURED_INSTRUCTIONS = """
+You are an expert Ada programmer and a semantic versioning specialist.
+Compare the OLD and NEW versions of an Ada library unit specification (a
+.ads file) and report every change to its public API.
+
+The public API is the generic formal part (if any) plus the visible part
+of the unit: for a package, the declarations between "package ... is" and
+its "private" keyword; for a library-level subprogram or renaming, the
+whole declaration. The private part is not public: ignore changes there.
+Comments have been removed. Lines are prefixed with their number in the
+form "NNNN| "; report positions as numbers in NEW (in OLD for removals).
+
+Decide each change by this criterion: would a client that compiled and
+worked correctly with OLD still compile and work correctly with NEW,
+under Ada rules? If not, its severity is "MAJOR"; if yes but the API
+grew or changed compatibly, it is "minor". Rules:
+
+- Removing or renaming a visible entity, or changing a parameter's type,
+  mode or order, a function's result type, or a type's definition in a
+  way clients can observe, is MAJOR.
+- Adding a generic formal without a default is MAJOR; adding one with a
+  default is minor.
+- Adding a visible declaration is minor. Adding a parameter with a
+  default value is minor.
+- Contract aspects: adding or strengthening a Pre, or weakening or
+  removing a Post, is MAJOR; weakening or removing a Pre, or adding or
+  strengthening a Post, is minor. Tightening a subtype predicate or a
+  type invariant on values clients pass in is MAJOR.
+- Marking an entity obsolescent (pragma or aspect Obsolescent) is minor.
+- A parameter or result type that now comes from another package under
+  the same name is not a change (the type was moved; its old package
+  either keeps it visible or its removal is reported there).
+- Adding or removing with clauses, pragma Inline, or changes that only
+  affect binary layout or performance are not changes.
+- Casing and layout are never changes (Ada is case-insensitive).
+
+Reply with a single JSON object and nothing else, in this format:
+
+{"changes": [
+  {"severity": "MAJOR", "line": 42, "col": 4, "entity": "Push",
+   "category": "parameter_mode",
+   "description": "Mode of X changed from in to in out"}
+]}
+
+- "severity": exactly "MAJOR" or "minor".
+- "line", "col": integers, the position of the change.
+- "entity": name of the affected declaration.
+- "category": one of """ + ", ".join(f'"{c}"' for c in CATEGORIES) + """.
+- "description": one short sentence.
+
+An empty list, {"changes": []}, means no API change.
+"""
+
+
+def reply_schema() -> dict:
+    """JSON schema of the reply to the structured prompt."""
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["changes"],
+        "properties": {"changes": {"type": "array", "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["severity", "line", "col", "entity", "category",
+                         "description"],
+            "properties": {
+                "severity": {"type": "string", "enum": ["MAJOR", "minor"]},
+                "line": {"type": "integer"},
+                "col": {"type": "integer"},
+                "entity": {"type": "string"},
+                "category": {"type": "string", "enum": CATEGORIES},
+                "description": {"type": "string"},
+            }}}}}
+
+
+# Prompts whose replies are JSON constrained by reply_schema(), with
+# line-numbered specs; the others use the line protocol of COMMON_OUTPUT
+JSON_PROMPTS = {"structured"}
+
 INSTRUCTIONS = {
     "simple": """
 You are an expert Ada programmer tasked to identify semantic versioning
@@ -89,4 +177,6 @@ the source-level compatibility.
 
 Report your findings strictly adhering to the format specified below.
 """ + COMMON_OUTPUT,
+
+    "structured": STRUCTURED_INSTRUCTIONS,
 }

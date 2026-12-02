@@ -14,8 +14,11 @@
 - [x] Token accounting, request params, raw responses, run metadata
       (per-model params in config.yaml; diag 'queries' and 'run')
 - [x] --max-cost guard (exit 3; unfinished pairs redone next run)
-- [ ] JSON-schema output (response_format, require_parameters), local
-      validation, retry once, else suspect; contract rules in prompt
+- [x] JSON-schema output with prompt "structured" (response_format,
+      require_parameters, format spelled out in the prompt since some
+      providers ignore the schema), local validation, one retry, else
+      suspect; contract rules in prompt
+- [ ] Switch config.yaml to prompt: structured for the study
 - [ ] --repetitions + agreement summary
 - [ ] --census
 - [x] Minimal tests: normalization, discovery, bump detection, verdicts
@@ -43,8 +46,8 @@ Audit findings (paper/plan/code-audit.md):
 - [x] Per-model endpoints in config.yaml (OpenRouter default, LM Studio)
 - [x] HTTP status shown; no retry on 400/401/402/403/404; LlmError
       instead of sys.exit; timeout 300 s (D1, item 9)
-- [ ] Prompt: generic formals, subprogram specs, renamings (C1);
-      deprecation is minor (C6); line-numbered specs (C10)
+- [x] Prompt "structured": generic formals, subprogram specs, renamings
+      (C1); deprecation is minor (C6); line-numbered specs (C10)
 - [ ] Keep the handheld moved-type rule (sound per file: the old
       package keeps a renaming/subtype or its removal is MAJOR there);
       residual risk: same-named different type, missed old spec (C2)

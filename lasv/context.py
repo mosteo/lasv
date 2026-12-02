@@ -126,8 +126,10 @@ class ChangeInfo:
     line: int
     col: int
     description: str
-    filename: str = ""  # Optional filename where the change occurred (new version)
-    old_filename: str = ""  # Optional filename for the old version (for diffs)
+    filename: str = ""  # File where the change occurred (new version)
+    old_filename: str = ""  # File of the old version (for diffs)
+    entity: str = ""  # Affected declaration (structured replies)
+    category: str = ""  # Change category (structured replies)
 
 
 class LasvContext:
@@ -437,6 +439,10 @@ class LasvContext:
             change_dict['filename'] = change.filename
         if change.old_filename:
             change_dict['old_filename'] = change.old_filename
+        if change.entity:
+            change_dict['entity'] = change.entity
+        if change.category:
+            change_dict['category'] = change.category
         changes.append(change_dict)
 
     def finish_diagnosis(

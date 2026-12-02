@@ -120,6 +120,16 @@ def query_model(
     sent_params = dict(endpoint.params)
     if endpoint.is_openrouter():
         sent_params.setdefault("usage", {"include": True})
+    if prompt_name in prompts.JSON_PROMPTS:
+        sent_params.setdefault("response_format", {
+            "type": "json_schema",
+            "json_schema": {"name": "spec_changes", "strict": True,
+                            "schema": prompts.reply_schema()}})
+        if endpoint.is_openrouter():
+            # Only route to providers that enforce the schema
+            provider = dict(sent_params.get("provider") or {})
+            provider.setdefault("require_parameters", True)
+            sent_params["provider"] = provider
     body = {"model": model,
             "messages": [{"role": "system", "content": prompt},
                          {"role": "user", "content": user_content}],

@@ -1,6 +1,7 @@
 """
 Reading, normalizing and comparing the content of Ada package specs.
 """
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from enum import Enum
 from lasv.context import LasvContext, ChangeType, ChangeInfo
 from lasv import llm
 from lasv import colors
+from lasv import prompts
 
 MAX_SPEC_BYTES = 64 * 1024
 
@@ -161,6 +163,55 @@ def parse_reply(reply: str) -> tuple[list[tuple[str, int, int, str]], int]:
     return changes, unparsed
 
 
+class ReplyError(ValueError):
+    """A structured reply that does not match the schema."""
+
+
+def parse_json_reply(reply: str) -> list[tuple[str, int, int, str, str,
+                                                 str]]:
+    """
+    Parse and validate a structured reply into (severity, line, col,
+    description, entity, category) tuples. Raises ReplyError when the
+    reply is not valid JSON or breaks the schema: providers may enforce
+    the schema loosely, so it is checked here again.
+    """
+    text = reply.strip()
+    if text.startswith("```"):
+        # Tolerate a fenced block around the JSON
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ReplyError(f"invalid JSON: {e}") from e
+    if not isinstance(data, dict) or not isinstance(data.get("changes"),
+                                                    list):
+        raise ReplyError("missing 'changes' list")
+    result = []
+    for item in data["changes"]:
+        if not isinstance(item, dict):
+            raise ReplyError("change is not an object")
+        severity = item.get("severity")
+        category = item.get("category")
+        # Positions are only a convenience: missing ones default to 0
+        line, col = item.get("line", 0), item.get("col", 0)
+        if severity not in ("MAJOR", "minor"):
+            raise ReplyError(f"bad severity {severity!r}")
+        if category not in prompts.CATEGORIES:
+            raise ReplyError(f"bad category {category!r}")
+        if not isinstance(line, int) or not isinstance(col, int):
+            raise ReplyError("line/col not integers")
+        result.append((severity, line, col,
+                       str(item.get("description", "")).strip(),
+                       str(item.get("entity", "")).strip(), category))
+    return result
+
+
+def number_lines(text: str) -> str:
+    """Prefix every line with its number, as "NNNN| "."""
+    return "".join(f"{i:4d}| {line}" for i, line in
+                   enumerate(text.splitlines(keepends=True), 1))
+
+
 def _short_name(path: str) -> str:
     """Parent folder and file name, for console output."""
     return os.path.join(os.path.basename(os.path.dirname(path)),
@@ -207,30 +258,50 @@ def compare_spec_content(
         ))
         return SpecComparisonResult(False, False, SpecStatus.TOO_LARGE)
 
-    context.check_budget()
-    response, usage = llm.query_model(
-        context.model, old_code, new_code, context.prompt_name,
-        context.endpoint()
-    )
-    total_cost = context.record_query(crate, version, analyzer,
-                                      os.path.basename(path2), usage,
-                                      response)
-    cost_text = ("instant cost: N/A" if usage.cost is None
-                 else f"instant cost: ${usage.cost:.5f}")
-    total_text = ("accumulated cost: N/A" if total_cost is None
-                  else f"accumulated cost: ${total_cost:.5f}")
-    print(colors.lilac(f"         {cost_text}, {total_text}"))
+    structured = context.prompt_name in prompts.JSON_PROMPTS
+    if structured:
+        old_code, new_code = number_lines(old_code), number_lines(new_code)
 
-    changes, unparsed = parse_reply(response)
+    # Structured replies that break the schema are retried once
+    attempts = 2 if structured else 1
+    for attempt in range(attempts):
+        context.check_budget()
+        response, usage = llm.query_model(
+            context.model, old_code, new_code, context.prompt_name,
+            context.endpoint()
+        )
+        total_cost = context.record_query(crate, version, analyzer,
+                                          os.path.basename(path2), usage,
+                                          response)
+        cost_text = ("instant cost: N/A" if usage.cost is None
+                     else f"instant cost: ${usage.cost:.5f}")
+        total_text = ("accumulated cost: N/A" if total_cost is None
+                      else f"accumulated cost: ${total_cost:.5f}")
+        print(colors.lilac(f"         {cost_text}, {total_text}"))
+        if not structured:
+            parsed, unparsed = parse_reply(response)
+            changes = [(sev, ln, col, desc, "", "")
+                       for sev, ln, col, desc in parsed]
+            break
+        try:
+            changes, unparsed = parse_json_reply(response), 0
+            break
+        except ReplyError as e:
+            print(colors.yellow(f"         Invalid structured reply for "
+                                f"{_short_name(path2)}: {e}"))
+            if attempt == attempts - 1:
+                return SpecComparisonResult(False, False,
+                                            SpecStatus.SUSPECT)
+
     if changes:
         print(f"         {_short_name(path2)}:")
-    for severity_str, line_num, col_num, description in changes:
-        severity = (ChangeType.MAJOR if severity_str == "MAJOR"
-                    else ChangeType.MINOR)
+    for sev, line_num, col_num, desc, entity, category in changes:
         context.emit_change(
             crate, version, analyzer,
-            ChangeInfo(severity, line_num, col_num, description,
-                       path2, path1),
+            ChangeInfo(ChangeType.MAJOR if sev == "MAJOR"
+                       else ChangeType.MINOR,
+                       line_num, col_num, desc, path2, path1,
+                       entity, category),
         )
     has_major = any(c[0] == "MAJOR" for c in changes)
     has_minor = any(c[0] == "minor" for c in changes)

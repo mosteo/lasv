@@ -124,3 +124,62 @@ def test_unparseable_reply_is_suspect(tmp_path, context, monkeypatch):
     result = specs.compare_spec_content(context, "c", "1.1.0", "an",
                                         old, new)
     assert result.status == SpecStatus.SUSPECT
+
+
+def test_parse_json_reply_validates():
+    good = ('{"changes": [{"severity": "MAJOR", "line": 3, "col": 4, '
+            '"entity": "Push", "category": "parameter_mode", '
+            '"description": "X now in out"}]}')
+    assert specs.parse_json_reply(good)[0][:3] == ("MAJOR", 3, 4)
+    assert specs.parse_json_reply("```json\n" + good + "\n```")
+    assert not specs.parse_json_reply('{"changes": []}')
+    for bad in ("MAJOR (1, 2): x", '{"changes": [{"severity": "major", '
+                '"line": 1, "col": 1, "category": "other"}]}',
+                '{"changes": [{"severity": "MAJOR", "line": 1, "col": 1, '
+                '"category": "nonsense"}]}'):
+        try:
+            specs.parse_json_reply(bad)
+            assert False, bad
+        except specs.ReplyError:
+            pass
+
+
+def test_structured_prompt_retries_once(tmp_path, context, monkeypatch):
+    replies = ["not json",
+               '{"changes": [{"severity": "minor", "line": 2, "col": 4, '
+               '"entity": "X", "category": "declaration_added", '
+               '"description": "New object X"}]}']
+    sent = []
+
+    def fake_query(model, old, new, prompt_name, endpoint=None):
+        sent.append(new)
+        return replies[len(sent) - 1], specs.llm.LlmUsage(1, 1, 0.0)
+
+    monkeypatch.setattr(specs.llm, "query_model", fake_query)
+    context.model = "some/model"
+    context.prompt_name = "structured"
+    context.start_diagnosis("c", "1.1.0", "an")
+    old, new = _pair(tmp_path, "package A is\nend A;\n",
+                     "package A is\n   X : Integer;\nend A;\n")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "an",
+                                        old, new)
+    assert result.status == SpecStatus.SENT and result.has_minor
+    assert sent[0].startswith("   1| package A is")
+    change = context.get_diagnosis("c", "1.1.0", "an")["changes"][0]
+    assert change["entity"] == "X"
+    assert change["category"] == "declaration_added"
+    assert len(context.get_diagnosis("c", "1.1.0", "an")["queries"]) == 2
+
+
+def test_structured_prompt_gives_up_as_suspect(tmp_path, context,
+                                               monkeypatch):
+    monkeypatch.setattr(specs.llm, "query_model", lambda *a: (
+        "still not json", specs.llm.LlmUsage(1, 1, 0.0)))
+    context.model = "some/model"
+    context.prompt_name = "structured"
+    context.start_diagnosis("c", "1.1.0", "an")
+    old, new = _pair(tmp_path, "package A is end A;\n",
+                     "package A is X : Integer; end A;\n")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "an",
+                                        old, new)
+    assert result.status == SpecStatus.SUSPECT
