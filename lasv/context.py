@@ -11,6 +11,8 @@ import semver
 import yaml
 from tqdm import tqdm
 
+from lasv.llm import Endpoint
+
 
 class ChangeType(Enum):
     """Enumeration for the type of change."""
@@ -119,6 +121,7 @@ class LasvContext:
         self.all_specs = False
         self.blacklist: set = set()
         self.prompt_name: str = "detailed"  # Default prompt name
+        self.endpoints: dict[str, Endpoint] = {}
 
     def load(self):
         """Load context from YAML file."""
@@ -139,6 +142,11 @@ class LasvContext:
         Currently supports:
         - blacklist: list of crate names to skip
         - prompt: name of the prompt to use for LLM analysis
+        - models: per-model endpoint, e.g.
+            models:
+              inkling-2-mini:
+                api_base: http://localhost:1234/v1
+                api_key_env: null    # no key needed
         """
         if not os.path.exists(filename):
             return
@@ -161,6 +169,22 @@ class LasvContext:
                 self.prompt_name = prompt
             else:
                 print(f"Warning: {filename} prompt must be a string.")
+
+        models = config.get("models") or {}
+        if not isinstance(models, dict):
+            print(f"Warning: {filename} models must be a mapping.")
+            models = {}
+        for name, settings in models.items():
+            settings = settings or {}
+            self.endpoints[str(name)] = Endpoint(
+                api_base=settings.get("api_base", Endpoint.api_base),
+                api_key_env=settings.get("api_key_env",
+                                         Endpoint.api_key_env))
+
+    def endpoint(self) -> Endpoint:
+        """Endpoint of the current model (OpenRouter unless configured)."""
+        return self.endpoints.get(self.model_key or self.model or "",
+                                  Endpoint())
 
     def analyzer_key(self) -> str:
         """

@@ -17,6 +17,26 @@ from lasv import colors
 # forbidden, unknown model)
 NON_RETRYABLE = {400, 401, 402, 403, 404}
 REQUEST_TIMEOUT = 300  # seconds; reasoning models can be slow
+OPENROUTER_BASE = "https://openrouter.ai/api/v1"
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    """
+    Where a model is served: OpenRouter by default, or any other
+    OpenAI-compatible server (e.g. LM Studio on localhost:1234/v1).
+    """
+    api_base: str = OPENROUTER_BASE
+    api_key_env: str | None = "OPENROUTER_API_KEY"
+
+    def api_key(self) -> str | None:
+        """The API key from the environment, if one is needed."""
+        return os.environ.get(self.api_key_env) if self.api_key_env \
+            else None
+
+    def is_openrouter(self) -> bool:
+        """True when requests go to OpenRouter, which reports costs."""
+        return self.api_base.rstrip("/") == OPENROUTER_BASE
 
 
 class LlmError(Exception):
@@ -39,14 +59,19 @@ def _backoff(retry_count: int, base_delay: int = 1,
 
 def query_model(
     model: str, spec1_content: str, spec2_content: str,
-    prompt_name: str,
+    prompt_name: str, endpoint: Endpoint = Endpoint(),
 ) -> tuple[str, LlmUsage]:
     """
-    Query a model through the OpenRouter API to compare two specs.
-    Retries transient failures with exponential backoff; raises LlmError
-    when the query cannot succeed. Returns the reply text and usage.
+    Query a model through an OpenAI-compatible endpoint (OpenRouter by
+    default) to compare two specs. Retries transient failures with
+    exponential backoff; raises LlmError when the query cannot succeed.
+    Returns the reply text and usage (cost 0 for non-OpenRouter
+    endpoints that report none, e.g. local servers).
     """
-    api_key = os.environ.get("OPENROUTER_API_KEY")
+    api_key = endpoint.api_key()
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     prompt = prompts.INSTRUCTIONS[prompt_name]
     user_content = f"OLD:\n{spec1_content}\n\nNEW:\n{spec2_content}"
     sent_system_chars = len(prompt)
@@ -57,11 +82,8 @@ def query_model(
         last = retry_count == max_retries
         try:
             response = requests.post(
-                url="https://openrouter.ai/api/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json"
-                },
+                url=f"{endpoint.api_base.rstrip('/')}/chat/completions",
+                headers=headers,
                 data=json.dumps({
                     "model": model,
                     "messages": [
@@ -83,7 +105,7 @@ def query_model(
         if response.status_code != 200:
             status = response.status_code
             if status in NON_RETRYABLE or last:
-                raise LlmError(f"HTTP {status} from OpenRouter: "
+                raise LlmError(f"HTTP {status} from {endpoint.api_base}: "
                                f"{response.text[:300]}")
             delay = _backoff(retry_count)
             print(colors.yellow(f"HTTP {status} from OpenRouter. Retrying "
@@ -108,6 +130,8 @@ def query_model(
             total_cost = None
             if isinstance(usage, dict):
                 total_cost = usage.get("total_cost", usage.get("cost"))
+            if total_cost is None and not endpoint.is_openrouter():
+                total_cost = 0.0
             return content, LlmUsage(spec_chars=sent_spec_chars,
                                      system_chars=sent_system_chars,
                                      cost=total_cost)

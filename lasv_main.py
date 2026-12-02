@@ -71,10 +71,6 @@ def lasv_main():
     )
     args = parser.parse_args()
 
-    if args.model and not os.environ.get("OPENROUTER_API_KEY"):
-        print("Error: --model requires OPENROUTER_API_KEY to be set.")
-        sys.exit(1)
-
     context = LasvContext()
     context.load()
     context.load_config()
@@ -90,6 +86,11 @@ def lasv_main():
     if args.model:
         context.model = args.model
         context.model_key = normalize_model_name(args.model)
+        key_env = context.endpoint().api_key_env
+        if key_env and not os.environ.get(key_env):
+            print(f"Error: --model {args.model} requires {key_env} to be "
+                  "set.")
+            sys.exit(1)
     context.all_releases = args.all_releases
     context.all_specs = args.all_specs
 

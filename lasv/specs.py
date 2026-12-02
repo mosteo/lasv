@@ -167,6 +167,8 @@ def compare_spec_content(
         return SpecComparisonResult(False, False, SpecStatus.COSMETIC)
 
     if not context.model:
+        print(f"         Changed spec (not analyzed without a model) in "
+              f"{_short_name(path2)}")
         return SpecComparisonResult(False, False, SpecStatus.NO_MODEL)
 
     old_code = strip_comments(old_text)
@@ -179,7 +181,8 @@ def compare_spec_content(
         return SpecComparisonResult(False, False, SpecStatus.TOO_LARGE)
 
     response, usage = llm.query_model(
-        context.model, old_code, new_code, context.prompt_name
+        context.model, old_code, new_code, context.prompt_name,
+        context.endpoint()
     )
     _, _, total_cost = context.add_llm_usage(
         crate, version, analyzer,

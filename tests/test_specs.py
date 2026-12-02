@@ -74,8 +74,8 @@ def test_model_gets_configured_prompt_and_stripped_text(
         tmp_path, context, monkeypatch):
     calls = []
 
-    def fake_query(model, old, new, prompt_name):
-        calls.append((model, old, new, prompt_name))
+    def fake_query(model, old, new, prompt_name, endpoint=None):
+        calls.append((model, old, new, prompt_name, endpoint))
         return ("Preamble the parser ignores\n"
                 "minor (2, 4): New object X\n"), specs.llm.LlmUsage(10, 5, 0.1)
 
