@@ -5,4 +5,4 @@
 # -- <path>` must say `filter: git-crypt` before trusting a commit.
 paper/** filter=git-crypt diff=git-crypt
 # Public material (JSA guide for authors): stored in clear.
-paper/jsa/jsa-guide-for-authors.pdf !filter !diff
+paper/jsa-template/jsa-guide-for-authors.pdf !filter !diff

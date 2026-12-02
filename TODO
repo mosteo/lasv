@@ -5,25 +5,64 @@
 - [x] Store count of specs total per release
 - [x] Display spec counts as (analyzed/total) in lasv_view
 
-## Study code (paper/code-shoring-up.md, 5 days, then tag study-v1)
+## Study code (paper/plan/code-shoring-up.md, 5 days, then tag study-v1)
 - [ ] prompt_name actually used (stored name is wrong until fixed)
 - [ ] Spec read verbatim (no doubled newlines)
 - [ ] Normalization: strip comments keeping lines; skip cosmetic-only
 - [ ] File add/remove counted in LLM mode, before any query
 - [ ] Token accounting, request params, raw responses, run metadata
 - [ ] --max-cost guard
-- [ ] NONE token + suspect-response flag; contract rules in prompt
+- [ ] JSON-schema output (response_format, require_parameters), local
+      validation, retry once, else suspect; contract rules in prompt
 - [ ] --repetitions + agreement summary
 - [ ] --census
 - [ ] Minimal tests (parsing, normalization, bump detection)
+Audit findings (paper/plan/code-audit.md):
+- [ ] Spec discovery: only src/ and source/ are searched; 32% of release
+      dirs keep specs elsewhere and 20 subdir crates are missed. Use
+      alire.toml + GPR Source_Dirs; "no specs found" != "no change"
+      (A1, A2)
+- [ ] Specs keyed by relative path, sorted walk (A5)
+- [ ] Missing release dir is an error; fetch v2 when absent (A3, A4, B1)
+- [ ] Decode specs UTF-8, then Latin-1 (A6)
+- [ ] Verdict "incomplete" when a changed spec was skipped (B2)
+- [ ] Atomic save (B4); rerun unfinished/error diagnoses (B3)
+- [ ] Redo diagnosis when from_version changed (B6)
+- [ ] Flag finish_reason=length and null content (B5)
+- [ ] HTTP status shown; no retry on 400/401/402 (D1)
+- [ ] Prompt: generic formals, subprogram specs, renamings (C1);
+      deprecation is minor (C6); line-numbered specs (C10)
+- [ ] Keep the handheld moved-type rule (sound per file: the old
+      package keeps a renaming/subtype or its removal is MAJOR there);
+      residual risk: same-named different type, missed old spec (C2)
+- [ ] NONE bump gives n/a, not strict (C8)
+- [ ] One model-run path for CLI and viewer; viewer loads config (D2)
+- [ ] lasv_diff uses stored from_version (D3); check binary detection
+      (D4); small fixes (D5)
 
-## Evaluation (paper/roadmap-jsa.md)
+## Evaluation (paper/plan/roadmap-jsa.md)
 - [x] Cost of full pass estimated (roadmap §1; naive ~$400-600 frontier)
 - [ ] Census refresh
 - [ ] Ground truth: ~120 mutation pairs + ~80 human-labeled diffs
+- [ ] Codebook: decide how to label an added defaulted parameter
+      (compatible for calls, breaks renamings and access-to-subprogram,
+      overriding primitives, generic actuals) (C3); with clauses and
+      child units (C4); additions vs use-clause hiding (C5)
+- [ ] Paper: "lax" is SemVer-compliant, never a violation (C7)
 - [ ] Pilot: pick frontier / cheap / open-weights model (models.md)
 - [ ] Main runs: minor+patch k=3, majors k=1
 - [ ] Mechanical baseline
 - [ ] Witnesses for flagged violations
 - [ ] Accuracy
 - [ ] Repeatability
+
+## Paper (paper/jsa27)
+- [ ] Length: the mock is 16 pp. as a skeleton, which projects to
+      24-27 pp. against the 25-page limit. Trim first: related work
+      (sec. 3) and the LLM misconceptions catalogue (sec. 6.6)
+- [ ] Verify the refs.bib entries marked [verify]
+- [ ] Highlights (optional, encouraged): finalize paper/jsa27/
+      highlights.tex, 3-5 bullets of at most 85 chars; upload as a
+      separate file with "highlights" in its name
+- [ ] Graphical abstract (optional, encouraged): decide whether to make
+      one; the pipeline figure (fig:pipeline) is the natural candidate

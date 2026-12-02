@@ -1,7 +1,7 @@
 # Candidate models for the study
 
 OpenRouter prices, fetched 2 Dec 2026, USD per million tokens (in / out).
-`:batch` variants cost 50%. The pilot (paper/roadmap-jsa.md, Step 4)
+`:batch` variants cost 50%. The pilot (paper/plan/roadmap-jsa.md, Step 4)
 picks one model per role.
 
 ## Frontier
