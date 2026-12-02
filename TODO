@@ -5,13 +5,25 @@
 - [x] Store count of specs total per release
 - [x] Display spec counts as (analyzed/total) in lasv_view
 
-## Evaluation
-- [ ] Cost of full (??!?!?)
-- [ ] Cost of last bump
-- [ ] Cost of early stops
+## Study code (paper/code-shoring-up.md, 5 days, then tag study-v1)
+- [ ] prompt_name actually used (stored name is wrong until fixed)
+- [ ] Spec read verbatim (no doubled newlines)
+- [ ] Normalization: strip comments keeping lines; skip cosmetic-only
+- [ ] File add/remove counted in LLM mode, before any query
+- [ ] Token accounting, request params, raw responses, run metadata
+- [ ] --max-cost guard
+- [ ] NONE token + suspect-response flag; contract rules in prompt
+- [ ] --repetitions + agreement summary
+- [ ] --census
+- [ ] Minimal tests (parsing, normalization, bump detection)
 
-- [ ] Best paying model(Opus)
-- [ ] Best OS model (Devstral 2)
-
+## Evaluation (paper/roadmap-jsa.md)
+- [x] Cost of full pass estimated (roadmap §1; naive ~$400-600 frontier)
+- [ ] Census refresh
+- [ ] Ground truth: ~120 mutation pairs + ~80 human-labeled diffs
+- [ ] Pilot: pick frontier / cheap / open-weights model (models.md)
+- [ ] Main runs: minor+patch k=3, majors k=1
+- [ ] Mechanical baseline
+- [ ] Witnesses for flagged violations
 - [ ] Accuracy
 - [ ] Repeatability

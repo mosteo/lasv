@@ -4,3 +4,5 @@
 # ciphertext here. Verify after touching this: `git check-attr filter
 # -- <path>` must say `filter: git-crypt` before trusting a commit.
 paper/** filter=git-crypt diff=git-crypt
+# Public material (JSA guide for authors): stored in clear.
+paper/jsa/jsa-guide-for-authors.pdf !filter !diff
