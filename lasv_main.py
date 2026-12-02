@@ -19,7 +19,8 @@ import sys
 import argparse
 
 from lasv import crates
-from lasv.context import LasvContext, normalize_model_name, fix_context_data
+from lasv.context import (
+    CostLimitReached, LasvContext, normalize_model_name, fix_context_data)
 
 
 def lasv_main():
@@ -65,6 +66,12 @@ def lasv_main():
         help="Analyze all specs (else stop once contract confirmed/broken)."
     )
     parser.add_argument(
+        "--max-cost",
+        type=float,
+        help="Stop cleanly once this run has spent this many USD "
+             "(unfinished diagnoses are redone by the next run)."
+    )
+    parser.add_argument(
         "--fix",
         action="store_true",
         help="Normalize stored model keys (remove ':free') and exit."
@@ -93,6 +100,7 @@ def lasv_main():
             sys.exit(1)
     context.all_releases = args.all_releases
     context.all_specs = args.all_specs
+    context.max_cost = args.max_cost
 
     if args.crate:
         print(f"Processing only crate: {args.crate}")
@@ -100,11 +108,20 @@ def lasv_main():
         print("Processing all crates.")
         crates.list_crates(context)
 
-    crates.process(context, args.crate,
-                   list_only=args.list_only,
-                   find_pairs=args.find_pairs,
-                   redo=args.redo)
+    try:
+        crates.process(context, args.crate,
+                       list_only=args.list_only,
+                       find_pairs=args.find_pairs,
+                       redo=args.redo)
+    except CostLimitReached as e:
+        context.save()
+        print(f"Stopped: {e}")
+        sys.exit(3)
     context.save()
+    if context.model:
+        print(f"Run cost: ${context.run_cost:.4f}"
+              + (f" ({context.unknown_costs} queries without cost)"
+                 if context.unknown_costs else ""))
 
 # Program entry point
 if __name__ == "__main__":

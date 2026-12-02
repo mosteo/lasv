@@ -11,6 +11,7 @@ from typing import Optional
 import semver
 
 from lasv.context import (
+    CostLimitReached,
     LasvContext,
     ChangeType,
     ChangeInfo,
@@ -285,7 +286,7 @@ def run_diagnosis(
     unless redo; unfinished or failed ones are always redone. Returns
     True if a diagnosis was produced now.
     """
-    if not redo and context.diagnosis_is_complete(crate, v2, analyzer):
+    if not redo and context.diagnosis_is_complete(crate, v2, analyzer, v1):
         print(f"      Skipping '{analyzer}' diagnosis (already exists)")
         return False
     if context.get_diagnosis(crate, v2, analyzer) is not None:
@@ -296,6 +297,9 @@ def run_diagnosis(
         compare_specs(context, crate, v1, v2, analyzer)
         context.finish_diagnosis(crate, v1, v2, analyzer)
         return True
+    except CostLimitReached:
+        # Left unfinished on purpose: the next run redoes it
+        raise
     except Exception as e:  # pylint: disable=broad-exception-caught
         print(colors.red(f"      Error during '{analyzer}' diagnosis: {e}"))
         context.finish_diagnosis_with_error(crate, v2, analyzer, str(e))

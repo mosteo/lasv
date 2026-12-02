@@ -207,14 +207,14 @@ def compare_spec_content(
         ))
         return SpecComparisonResult(False, False, SpecStatus.TOO_LARGE)
 
+    context.check_budget()
     response, usage = llm.query_model(
         context.model, old_code, new_code, context.prompt_name,
         context.endpoint()
     )
-    _, _, total_cost = context.add_llm_usage(
-        crate, version, analyzer,
-        usage.spec_chars, usage.system_chars, usage.cost,
-    )
+    total_cost = context.record_query(crate, version, analyzer,
+                                      os.path.basename(path2), usage,
+                                      response)
     cost_text = ("instant cost: N/A" if usage.cost is None
                  else f"instant cost: ${usage.cost:.5f}")
     total_text = ("accumulated cost: N/A" if total_cost is None
@@ -235,6 +235,12 @@ def compare_spec_content(
     has_major = any(c[0] == "MAJOR" for c in changes)
     has_minor = any(c[0] == "minor" for c in changes)
 
+    if usage.truncated:
+        # Changes found so far stand, but others may be missing
+        print(colors.yellow(f"         Truncated reply for "
+                            f"{_short_name(path2)}"))
+        return SpecComparisonResult(has_major, has_minor,
+                                    SpecStatus.SUSPECT)
     if unparsed and not changes:
         print(colors.yellow(f"         Unparseable reply ({unparsed} "
                             f"lines) for {_short_name(path2)}"))

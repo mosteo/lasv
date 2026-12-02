@@ -2,8 +2,12 @@
 Shared context and type definitions for LASV.
 """
 
+import datetime
+import functools
+import hashlib
 import os
 import shutil
+import subprocess
 from dataclasses import dataclass
 from enum import Enum
 
@@ -11,7 +15,24 @@ import semver
 import yaml
 from tqdm import tqdm
 
-from lasv.llm import Endpoint
+from lasv import prompts
+from lasv.llm import Endpoint, LlmUsage
+
+
+class CostLimitReached(Exception):
+    """The run reached its cost ceiling; stop cleanly."""
+
+
+@functools.cache
+def lasv_version() -> str:
+    """git describe of the LASV checkout, or 'unknown'."""
+    try:
+        return subprocess.run(
+            ["git", "describe", "--always", "--dirty", "--tags"],
+            cwd=os.path.dirname(os.path.abspath(__file__)),
+            capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
 
 
 class ChangeType(Enum):
@@ -122,6 +143,10 @@ class LasvContext:
         self.blacklist: set = set()
         self.prompt_name: str = "detailed"  # Default prompt name
         self.endpoints: dict[str, Endpoint] = {}
+        self.max_cost: float | None = None
+        self.max_unknown_costs = 3
+        self.run_cost = 0.0
+        self.unknown_costs = 0
 
     def load(self):
         """Load context from YAML file."""
@@ -147,6 +172,9 @@ class LasvContext:
               inkling-2-mini:
                 api_base: http://localhost:1234/v1
                 api_key_env: null    # no key needed
+                params: {temperature: 0, max_tokens: 8192}
+        - max_unknown_costs: queries without a reported cost tolerated
+          under --max-cost (default 3)
         """
         if not os.path.exists(filename):
             return
@@ -179,7 +207,11 @@ class LasvContext:
             self.endpoints[str(name)] = Endpoint(
                 api_base=settings.get("api_base", Endpoint.api_base),
                 api_key_env=settings.get("api_key_env",
-                                         Endpoint.api_key_env))
+                                         Endpoint.api_key_env),
+                params=dict(settings.get("params") or {}))
+
+        if "max_unknown_costs" in config:
+            self.max_unknown_costs = int(config["max_unknown_costs"])
 
     def endpoint(self) -> Endpoint:
         """Endpoint of the current model (OpenRouter unless configured)."""
@@ -207,14 +239,23 @@ class LasvContext:
         return diag if isinstance(diag, dict) else None
 
     def diagnosis_is_complete(self, crate: str, version: str,
-                              analyzer: str) -> bool:
+                              analyzer: str,
+                              from_version: str | None = None) -> bool:
         """
-        True for a finished diagnosis. Interrupted runs (no verdict) and
-        failed ones (error) are not complete, so they get redone.
+        True for a finished diagnosis of the pair from_version -> version.
+        Interrupted runs (no verdict), failed ones (error) and those made
+        against another previous release (the index changed) are not.
         """
         diag = self.get_diagnosis(crate, version, analyzer)
-        return (diag is not None and 'compliant' in diag
-                and diag['compliant'] != Compliance.ERROR.value)
+        if diag is None or 'compliant' not in diag \
+                or diag['compliant'] == Compliance.ERROR.value:
+            return False
+        if from_version is None:
+            return True
+        stored = diag.get('run', {}).get('from_version') or (
+            self.data['crates'][crate]['releases'][version]
+            .get('diagnosis', {}).get('from_version'))
+        return stored == from_version
 
     def remove_diagnosis(self, crate: str, version: str,
                          analyzer: str) -> None:
@@ -289,48 +330,90 @@ class LasvContext:
         if 'diagnosis' not in rel_data:
             rel_data['diagnosis'] = {}
 
-        diag_data = {'changes': []}
+        diag_data = {'changes': [], 'run': self.run_metadata(from_version)}
         if from_version:
-            rel_data['diagnosis'].setdefault('from_version', from_version)
+            # The latest pairing; each analyzer keeps its own in 'run'
+            rel_data['diagnosis']['from_version'] = from_version
         rel_data['diagnosis'][analyzer] = diag_data
         self.save()
 
-    def add_llm_usage(
-        self,
-        crate: str,
-        version: str,
-        analyzer: str,
-        spec_chars: int,
-        system_chars: int,
-        cost: float | None,
-    ) -> tuple[int, int, float | None]:
+    def record_query(
+        self, crate: str, version: str, analyzer: str, spec: str,
+        usage: LlmUsage, reply: str,
+    ) -> float | None:
         """
-        Accumulate LLM usage statistics for a diagnosis.
+        Store one model query (tokens, cost, parameters, raw reply) in a
+        diagnosis, update its totals and the run's cost. Returns the
+        accumulated cost of the diagnosis.
         """
-        diag = (
-            self.data.get('crates', {})
-            .get(crate, {})
-            .get('releases', {})
-            .get(version, {})
-            .get('diagnosis', {})
-            .get(analyzer)
-        )
-        if not diag:
-            return 0, 0, None
-
-        diag['llm_spec_chars'] = diag.get('llm_spec_chars', 0) + spec_chars
-        diag['llm_system_chars'] = diag.get('llm_system_chars', 0) + system_chars
-        diag['llm_chars'] = (
-            diag.get('llm_spec_chars', 0) + diag.get('llm_system_chars', 0)
-        )
-        if cost is not None:
-            diag['llm_cost'] = diag.get('llm_cost', 0.0) + cost
+        if usage.cost is None:
+            self.unknown_costs += 1
+        else:
+            self.run_cost += usage.cost
+        diag = self.get_diagnosis(crate, version, analyzer)
+        if diag is None:
+            return None
+        diag.setdefault('queries', []).append({
+            'spec': spec,
+            'model': usage.model,
+            'params': usage.params,
+            'prompt_tokens': usage.prompt_tokens,
+            'completion_tokens': usage.completion_tokens,
+            'reasoning_tokens': usage.reasoning_tokens,
+            'cached_tokens': usage.cached_tokens,
+            'cost': usage.cost,
+            'latency_s': usage.latency_s,
+            'finish_reason': usage.finish_reason,
+            'reply': reply,
+        })
+        diag['llm_spec_chars'] = diag.get('llm_spec_chars', 0) \
+            + usage.spec_chars
+        diag['llm_system_chars'] = diag.get('llm_system_chars', 0) \
+            + usage.system_chars
+        diag['llm_chars'] = diag['llm_spec_chars'] + diag['llm_system_chars']
+        if usage.cost is not None:
+            diag['llm_cost'] = diag.get('llm_cost', 0.0) + usage.cost
         self.save()
-        return (
-            diag.get('llm_spec_chars', 0),
-            diag.get('llm_system_chars', 0),
-            diag.get('llm_cost'),
-        )
+        return diag.get('llm_cost')
+
+    def check_budget(self) -> None:
+        """
+        Raise CostLimitReached before a query once the run has spent
+        max_cost, or once too many queries reported no cost.
+        """
+        if self.max_cost is None:
+            return
+        if self.run_cost >= self.max_cost:
+            raise CostLimitReached(
+                f"Run cost ${self.run_cost:.4f} reached the limit "
+                f"${self.max_cost:.4f}.")
+        if self.unknown_costs > self.max_unknown_costs:
+            raise CostLimitReached(
+                f"{self.unknown_costs} queries reported no cost "
+                f"(limit {self.max_unknown_costs}).")
+
+    def run_metadata(self, from_version: str | None) -> dict:
+        """What is needed to know how a diagnosis was produced."""
+        meta = {
+            'lasv_version': lasv_version(),
+            'date': datetime.datetime.now(datetime.timezone.utc)
+                    .isoformat(timespec='seconds'),
+            'from_version': from_version,
+            'all_releases': self.all_releases,
+            'all_specs': self.all_specs,
+        }
+        if self.model:
+            prompt = prompts.INSTRUCTIONS.get(self.prompt_name, '')
+            endpoint = self.endpoint()
+            meta.update({
+                'model': self.model,
+                'prompt': self.prompt_name,
+                'prompt_sha256': hashlib.sha256(
+                    prompt.encode('utf-8')).hexdigest(),
+                'api_base': endpoint.api_base,
+                'params': endpoint.params,
+            })
+        return meta
 
     def emit_change(self, crate: str, version: str, analyzer: str, change: ChangeInfo):
         """

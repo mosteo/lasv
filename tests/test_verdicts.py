@@ -5,7 +5,8 @@ from conftest import write
 
 from lasv import releases, specs
 from lasv.context import (
-    BumpType, Compliance, _calculate_compliance, _detect_version_bump)
+    BumpType, Compliance, CostLimitReached, _calculate_compliance,
+    _detect_version_bump)
 
 V = semver.Version.parse
 MAJOR = [{"severity": "MAJOR"}]
@@ -111,3 +112,56 @@ def test_missing_release_gives_error_verdict(tmp_path, context,
                                       "files", redo=False)
     diag = context.get_diagnosis("c", "1.1.0", "files")
     assert diag["compliant"] == "error"
+
+
+def test_cost_guard_stops_before_query(tmp_path, context, monkeypatch):
+    paths = {
+        "1.0.0": _release(tmp_path, "1.0.0", {
+            "c.ads": "package C is end C;\n"}),
+        "1.0.1": _release(tmp_path, "1.0.1", {
+            "c.ads": "package C is X : Integer; end C;\n"}),
+    }
+    monkeypatch.setattr(releases, "get_release_path",
+                        lambda crate, version: paths[version])
+    monkeypatch.setattr(specs.llm, "query_model", lambda *a: (
+        "minor (1, 14): X added", specs.llm.LlmUsage(10, 5, 0.5)))
+    context.model = "some/model"
+    context.max_cost = 0.5
+    context.run_cost = 0.5
+    key = context.analyzer_key()
+    try:
+        releases.run_diagnosis(context, "c", "1.0.0", "1.0.1", key, False)
+        assert False, "expected CostLimitReached"
+    except CostLimitReached:
+        pass
+    assert not context.diagnosis_is_complete("c", "1.0.1", key)
+    context.max_cost = None
+    assert releases.run_diagnosis(context, "c", "1.0.0", "1.0.1", key,
+                                  False)
+    diag = context.get_diagnosis("c", "1.0.1", key)
+    assert diag["compliant"] == "no"
+    assert diag["queries"][0]["reply"] == "minor (1, 14): X added"
+    assert diag["run"]["prompt"] == "detailed"
+    assert len(diag["run"]["prompt_sha256"]) == 64
+    assert context.run_cost == 1.0
+
+
+def test_truncated_reply_is_suspect(tmp_path, context, monkeypatch):
+    monkeypatch.setattr(specs.llm, "query_model", lambda *a: (
+        "minor (1, 14): X added",
+        specs.llm.LlmUsage(10, 5, 0.0, finish_reason="length")))
+    context.model = "some/model"
+    context.start_diagnosis("c", "1.1.0", "an")
+    old = write(tmp_path / "o" / "a.ads", "package A is end A;\n")
+    new = write(tmp_path / "n" / "a.ads",
+                "package A is X : Integer; end A;\n")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "an",
+                                        old, new)
+    assert result.status.value == "suspect" and result.has_minor
+
+
+def test_changed_previous_release_forces_redo(context):
+    context.start_diagnosis("c", "2.0.0", "m", from_version="1.0.0")
+    context.finish_diagnosis("c", "1.0.0", "2.0.0", "m")
+    assert context.diagnosis_is_complete("c", "2.0.0", "m", "1.0.0")
+    assert not context.diagnosis_is_complete("c", "2.0.0", "m", "1.5.0")

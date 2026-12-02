@@ -5,7 +5,7 @@ This module handles the querying of LLMs through the OpenRouter API.
 import os
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import requests
 
@@ -28,6 +28,9 @@ class Endpoint:
     """
     api_base: str = OPENROUTER_BASE
     api_key_env: str | None = "OPENROUTER_API_KEY"
+    # Extra request fields, e.g. {"reasoning": {"effort": "low"},
+    # "max_tokens": 8192, "temperature": 0, "seed": 1}
+    params: dict = field(default_factory=dict)
 
     def api_key(self) -> str | None:
         """The API key from the environment, if one is needed."""
@@ -45,10 +48,47 @@ class LlmError(Exception):
 
 @dataclass(frozen=True)
 class LlmUsage:
-    """LLM usage details for a single request."""
+    """Usage and provenance details for a single request."""
     spec_chars: int
     system_chars: int
     cost: float | None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    reasoning_tokens: int | None = None
+    cached_tokens: int | None = None
+    latency_s: float | None = None
+    finish_reason: str | None = None
+    model: str | None = None       # model that actually answered
+    params: dict = field(default_factory=dict)  # request fields as sent
+
+    @property
+    def truncated(self) -> bool:
+        """True when the reply was cut by the token limit."""
+        return self.finish_reason == "length"
+
+
+def _usage_from(result: dict, choice: dict, endpoint: Endpoint,
+                base: LlmUsage) -> LlmUsage:
+    """Fill token counts, cost and finish reason from a reply."""
+    usage = result.get("usage") or {}
+    if not isinstance(usage, dict):
+        usage = {}
+    completion = usage.get("completion_tokens_details") or {}
+    prompt = usage.get("prompt_tokens_details") or {}
+    cost = usage.get("total_cost", usage.get("cost"))
+    if cost is None and not endpoint.is_openrouter():
+        cost = 0.0
+    return LlmUsage(
+        spec_chars=base.spec_chars, system_chars=base.system_chars,
+        cost=cost,
+        prompt_tokens=usage.get("prompt_tokens"),
+        completion_tokens=usage.get("completion_tokens"),
+        reasoning_tokens=completion.get("reasoning_tokens"),
+        cached_tokens=prompt.get("cached_tokens"),
+        latency_s=base.latency_s,
+        finish_reason=choice.get("finish_reason"),
+        model=result.get("model"),
+        params=base.params)
 
 
 def _backoff(retry_count: int, base_delay: int = 1,
@@ -77,20 +117,23 @@ def query_model(
     sent_system_chars = len(prompt)
     sent_spec_chars = len(spec1_content) + len(spec2_content)
 
+    sent_params = dict(endpoint.params)
+    if endpoint.is_openrouter():
+        sent_params.setdefault("usage", {"include": True})
+    body = {"model": model,
+            "messages": [{"role": "system", "content": prompt},
+                         {"role": "user", "content": user_content}],
+            **sent_params}
+
     max_retries = 6
     for retry_count in range(max_retries + 1):
+        started = time.monotonic()
         last = retry_count == max_retries
         try:
             response = requests.post(
                 url=f"{endpoint.api_base.rstrip('/')}/chat/completions",
                 headers=headers,
-                data=json.dumps({
-                    "model": model,
-                    "messages": [
-                        {"role": "system", "content": prompt},
-                        {"role": "user", "content": user_content}
-                    ]
-                }),
+                data=json.dumps(body),
                 timeout=REQUEST_TIMEOUT
             )
         except requests.exceptions.RequestException as e:
@@ -126,15 +169,12 @@ def query_model(
             if content is None:
                 raise LlmError("Empty reply (finish_reason: "
                                f"{choices[0].get('finish_reason')})")
-            usage = result.get("usage", {})
-            total_cost = None
-            if isinstance(usage, dict):
-                total_cost = usage.get("total_cost", usage.get("cost"))
-            if total_cost is None and not endpoint.is_openrouter():
-                total_cost = 0.0
-            return content, LlmUsage(spec_chars=sent_spec_chars,
-                                     system_chars=sent_system_chars,
-                                     cost=total_cost)
+            return content, _usage_from(
+                result, choices[0], endpoint,
+                LlmUsage(spec_chars=sent_spec_chars,
+                         system_chars=sent_system_chars, cost=None,
+                         latency_s=round(time.monotonic() - started, 2),
+                         params=sent_params))
 
         error = result.get("error") if isinstance(result, dict) else None
         if last:

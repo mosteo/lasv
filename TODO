@@ -11,8 +11,9 @@
 - [x] Spec read verbatim (no doubled newlines)
 - [x] Normalization: strip comments keeping lines; skip cosmetic-only
 - [x] File add/remove counted in LLM mode, before any query
-- [ ] Token accounting, request params, raw responses, run metadata
-- [ ] --max-cost guard
+- [x] Token accounting, request params, raw responses, run metadata
+      (per-model params in config.yaml; diag 'queries' and 'run')
+- [x] --max-cost guard (exit 3; unfinished pairs redone next run)
 - [ ] JSON-schema output (response_format, require_parameters), local
       validation, retry once, else suspect; contract rules in prompt
 - [ ] --repetitions + agreement summary
@@ -31,12 +32,12 @@ Audit findings (paper/plan/code-audit.md):
 - [x] Decode specs UTF-8, then Latin-1 (A6)
 - [x] Verdict "incomplete" when a changed spec was skipped (B2)
 - [x] Atomic save (B4); rerun unfinished/error diagnoses (B3)
-- [ ] Redo diagnosis when from_version changed (B6)
+- [x] Redo diagnosis when from_version changed (B6)
 - [x] Reply parser tolerant to spacing/markdown; a reply with text but
       no parseable change is "suspect" and makes the verdict incomplete
       (found live: gpt-oss-120b wrote "MAJOR (22,1)" and 3 real
       violations in adabots were silently dropped as "no change")
-- [ ] Flag finish_reason=length (B5; null content now raises)
+- [x] Flag finish_reason=length as suspect (B5)
 - [ ] 'files' analyzer says strict for releases whose changed specs it
       cannot read: report them as unsettled (incomplete) instead?
 - [x] Per-model endpoints in config.yaml (OpenRouter default, LM Studio)
