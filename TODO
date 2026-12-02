@@ -51,7 +51,8 @@ Audit findings (paper/plan/code-audit.md):
 - [ ] Paper: "lax" is SemVer-compliant, never a violation (C7)
 - [ ] Pilot: pick frontier / cheap / open-weights model (models.md)
 - [ ] Main runs: minor+patch k=3, majors k=1
-- [ ] Mechanical baseline
+- [ ] Structural differ (libadalang, sound rules + abstain), as
+      analyzer `lal`; coverage = RQ1 (roadmap Step 3)
 - [ ] Witnesses for flagged violations
 - [ ] Accuracy
 - [ ] Repeatability
