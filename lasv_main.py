@@ -118,7 +118,8 @@ def lasv_main() -> None:
         else:
             crates.list_crate(context, args.crate)
         census.run_census(context, [args.crate] if args.crate
-                          else sorted(context.data['crates']))
+                          else sorted(context.data['crates']),
+                          detector=args.detector)
         return
 
     if args.fix:

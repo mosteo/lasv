@@ -80,7 +80,8 @@ Audit findings (paper/plan/code-audit.md):
 - [x] Rule-based detector (lasv/detector.py, libadalang), analyzer
       `lal` with --detector: sound rules, abstains otherwise; abstentions
       stored per spec (roadmap Step 3)
-- [ ] Detector coverage in --census (RQ1 numbers) and hybrid cost
+- [x] Detector coverage in --census --detector (RQ1 numbers)
+- [ ] Hybrid cost: LLM queries only on the detector residue (RQ3)
 - [ ] Update the paper's detector rules table: parameter type changes
       abstain (subtypes may be compatible); arity, mode-from-in and
       parameter renames are the MAJOR profile rules

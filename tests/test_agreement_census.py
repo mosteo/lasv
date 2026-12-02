@@ -55,7 +55,9 @@ def test_census_row(tmp_path, monkeypatch):
     }
     monkeypatch.setattr(releases, "get_release_path",
                         lambda crate, version: paths[version])
-    row = census.census_pair("c", "1.0.0", "1.1.0", BumpType.MINOR)
+    row = census.census_pair("c", "1.0.0", "1.1.0", BumpType.MINOR,
+                             detector=True)
+    assert (row["lal_ruled"], row["lal_minor"]) == (1, 1)
     assert (row["identical"], row["cosmetic"], row["changed"],
             row["added"], row["removed"]) == (1, 1, 1, 1, 1)
     assert row["discovery_new"] == "scan"

@@ -20,6 +20,8 @@ FIELDS = [
     "discovery_new", "specs_total", "identical", "cosmetic", "changed",
     "too_large", "added", "removed", "private", "chars_verbatim",
     "chars_noncosmetic", "chars_stripped",
+    # Rule-based detector over the changed specs (with --detector)
+    "lal_ruled", "lal_abstained", "lal_major", "lal_minor",
 ]
 
 
@@ -32,7 +34,8 @@ def _release_path(crate: str, version: str) -> str | None:
     return path if os.path.isdir(path) else None
 
 
-def census_pair(crate: str, v1: str, v2: str, bump: BumpType) -> dict:
+def census_pair(crate: str, v1: str, v2: str, bump: BumpType,
+                detector: bool = False) -> dict:
     """One census row for the pair v1 -> v2."""
     row: dict = {f: 0 for f in FIELDS}
     row.update(crate=crate, v1=v1, v2=v2, bump=bump.value, missing="",
@@ -71,11 +74,26 @@ def census_pair(crate: str, v1: str, v2: str, bump: BumpType) -> dict:
         row["changed"] += 1
         row["chars_noncosmetic"] += verbatim
         row["chars_stripped"] += stripped
+        if detector:
+            _detect_into(row, old_text, new_text, name)
     return row
 
 
+def _detect_into(row: dict, old_text: str, new_text: str,
+                 name: str) -> None:
+    """Add the detector's verdict on one changed spec to a census row."""
+    from lasv import detector  # pylint: disable=import-outside-toplevel
+    detection = detector.detect(old_text, new_text, name)
+    row["lal_ruled" if detection.settled else "lal_abstained"] += 1
+    row["lal_major"] += sum(c.severity == "MAJOR"
+                            for c in detection.changes)
+    row["lal_minor"] += sum(c.severity == "minor"
+                            for c in detection.changes)
+
+
 def run_census(context: LasvContext, crates: list[str],
-               filename: str = "census.csv") -> list[dict]:
+               filename: str = "census.csv",
+               detector: bool = False) -> list[dict]:
     """Census of the given crates, written as CSV, with totals printed."""
     rows = []
     for crate in crates:
@@ -87,7 +105,7 @@ def run_census(context: LasvContext, crates: list[str],
             continue
         print(f"Census: {crate}")
         for v1, v2, bump in releases.iter_pairs(crate, last):
-            rows.append(census_pair(crate, v1, v2, bump))
+            rows.append(census_pair(crate, v1, v2, bump, detector))
     with open(filename, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=FIELDS)
         writer.writeheader()
@@ -111,7 +129,7 @@ def print_totals(rows: list[dict]) -> None:
             or row["removed"]) else 0
         for field in ("changed", "cosmetic", "too_large", "added",
                       "removed", "chars_verbatim", "chars_noncosmetic",
-                      "chars_stripped"):
+                      "chars_stripped", "lal_ruled", "lal_abstained"):
             total[field] += row[field]
     print(f"{'bump':6} {'pairs':>6} {'crates':>6} {'missing':>7} "
           f"{'no chg':>6} {'changed':>7} {'cosm.':>6} {'large':>5} "
@@ -125,3 +143,8 @@ def print_totals(rows: list[dict]) -> None:
               f"{t['cosmetic']:6d} {t['too_large']:5d} {t['added']:5d} "
               f"{t['removed']:5d} {t['chars_verbatim'] / 1e6:9.2f} "
               f"{t['chars_stripped'] / 1e6:11.2f}")
+    ruled = sum(t["lal_ruled"] for t in by_bump.values())
+    abstained = sum(t["lal_abstained"] for t in by_bump.values())
+    if ruled + abstained:
+        print(f"Detector: {ruled} of {ruled + abstained} changed specs "
+              f"fully ruled ({100.0 * ruled / (ruled + abstained):.1f}%)")
