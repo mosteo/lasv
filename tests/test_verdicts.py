@@ -185,3 +185,34 @@ def test_detector_analyzer_end_to_end(tmp_path, context, monkeypatch):
     assert {c["category"] for c in diag["changes"]} == {
         "parameter_mode", "declaration_removed"}
     assert diag["spec_status_counts"] == {"ruled": 1}
+
+
+def test_hybrid_queries_only_the_residue(tmp_path, context, monkeypatch):
+    paths = {
+        "1.0.0": _release(tmp_path, "1.0.0", {
+            "a.ads": "package A is\n   procedure P;\nend A;\n",
+            "b.ads": "package B is\n   type T is range 1 .. 9;\nend B;\n"}),
+        "1.1.0": _release(tmp_path, "1.1.0", {
+            "a.ads": "package A is\n   procedure P;\n   procedure Q;\n"
+                     "end A;\n",
+            "b.ads": "package B is\n   type T is range 1 .. 5;\nend B;\n"}),
+    }
+    monkeypatch.setattr(releases, "get_release_path",
+                        lambda crate, version: paths[version])
+    queried = []
+
+    def fake_query(_model, _old, new, _prompt, _endpoint=None):
+        queried.append(new)
+        return ("MAJOR (2, 4): range of T narrowed",
+                specs.llm.LlmUsage(1, 1, 0.01))
+
+    monkeypatch.setattr(specs.llm, "query_model", fake_query)
+    context.model = "m"
+    context.hybrid = True
+    key = context.analyzer_key()
+    assert key == "m(detailed)+lal"
+    releases.run_diagnosis(context, "c", "1.0.0", "1.1.0", key, False)
+    diag = context.get_diagnosis("c", "1.1.0", key)
+    assert len(queried) == 1 and "range 1 .. 5" in queried[0]
+    assert diag["spec_status_counts"] == {"ruled": 1, "sent": 1}
+    assert diag["compliant"] == "no"

@@ -216,13 +216,20 @@ def number_lines(text: str) -> str:
 
 
 def _detect(context: LasvContext, crate: str, version: str, analyzer: str,
-            path1: str, path2: str, old_text: str,
-            new_text: str) -> SpecComparisonResult:
-    """Run the rule-based detector on a changed spec pair."""
-    # Imported here so that Libadalang is only needed for --detector
+            path1: str, path2: str, old_text: str, new_text: str,
+            record_only_if_settled: bool = False
+            ) -> SpecComparisonResult | None:
+    """
+    Run the rule-based detector on a changed spec pair and record its
+    findings. With record_only_if_settled (hybrid mode), nothing is
+    recorded and None is returned unless it rules on every difference.
+    """
+    # Imported here so that Libadalang is only needed when used
     from lasv import detector  # pylint: disable=import-outside-toplevel
     detection = detector.detect(old_text, new_text,
                                 os.path.basename(path2))
+    if record_only_if_settled and not detection.settled:
+        return None
     for change in detection.changes:
         context.emit_change(crate, version, analyzer, ChangeInfo(
             ChangeType.MAJOR if change.severity == "MAJOR"
@@ -278,6 +285,12 @@ def compare_spec_content(
     if analyzer == DETECTOR_ANALYZER:
         return _detect(context, crate, version, analyzer, path1, path2,
                        old_text, new_text)
+    if context.hybrid and context.model:
+        # Hybrid: specs the detector fully rules on cost no query
+        settled = _detect(context, crate, version, analyzer, path1, path2,
+                          old_text, new_text, record_only_if_settled=True)
+        if settled is not None:
+            return settled
 
     if not context.model:
         print(f"         Changed spec (not analyzed without a model) in "

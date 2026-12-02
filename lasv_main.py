@@ -74,6 +74,12 @@ def lasv_main() -> None:
              "'lal'); needs the libadalang Python package."
     )
     parser.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="With --model: specs the detector fully rules on are not "
+             "sent to the model (analyzer key model(prompt)+lal)."
+    )
+    parser.add_argument(
         "--repetitions",
         type=int,
         default=1,
@@ -143,6 +149,7 @@ def lasv_main() -> None:
     context.max_cost = args.max_cost
     context.repetitions = max(1, args.repetitions)
     context.detector = args.detector
+    context.hybrid = args.hybrid
 
     if args.crate:
         print(f"Processing only crate: {args.crate}")

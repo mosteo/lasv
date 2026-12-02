@@ -148,6 +148,7 @@ class LasvContext:
         self.max_cost: float | None = None
         self.repetitions = 1
         self.detector = False
+        self.hybrid = False
         self.max_unknown_costs = 3
         self.run_cost = 0.0
         self.unknown_costs = 0
@@ -227,7 +228,8 @@ class LasvContext:
         Key under which the current model's diagnoses are stored: the
         normalized model name plus the prompt actually used.
         """
-        return f"{self.model_key or self.model}({self.prompt_name})"
+        key = f"{self.model_key or self.model}({self.prompt_name})"
+        return key + "+lal" if self.hybrid else key
 
     def analyzer_keys(self) -> list[str]:
         """
