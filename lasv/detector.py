@@ -58,6 +58,16 @@ class Detection:
         """True when every difference was ruled on."""
         return not self.abstained
 
+    @property
+    def decisive(self) -> bool:
+        """
+        True when the spec's verdict is known: every difference was
+        ruled on, or a MAJOR change was found (nothing the abstentions
+        hide can rank higher).
+        """
+        return self.settled or any(c.severity == "MAJOR"
+                                   for c in self.changes)
+
 
 @dataclass
 class _Entry:

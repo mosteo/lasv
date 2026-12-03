@@ -332,14 +332,17 @@ def analyzer_verdict(spec: report.SpecView | None, analyzer: str) -> str:
     """
     An analyzer's verdict on a spec: worst severity or 'none' when it
     decided it, 'undecided' otherwise (abstained, suspect, too large...),
-    '-' when it did not reach the spec, '' without a diagnosis.
+    '-' when it did not reach the spec, '' without a diagnosis. A MAJOR
+    finding decides the spec whatever else was left undecided.
     """
     if spec is None or analyzer not in spec.status:
         return report.NO_STATUS if spec is not None else ""
+    found = worst([f for f in spec.findings if f.analyzer == analyzer])
+    if found == "MAJOR":
+        return found
     if spec.status[analyzer] not in DECIDED:
         return "undecided"
-    return worst([f for f in spec.findings
-                  if f.analyzer == analyzer]) or "none"
+    return found or "none"
 
 
 def summary(rows: list[list[str]], analyzers: list[str]) -> list[list]:

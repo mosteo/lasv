@@ -4,7 +4,7 @@ Reading, normalizing and comparing the content of Ada package specs.
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 from lasv.context import LasvContext, ChangeType, ChangeInfo
@@ -217,21 +217,20 @@ def number_lines(text: str) -> str:
                    enumerate(text.splitlines(keepends=True), 1))
 
 
-def _detect(context: LasvContext, crate: str, version: str, analyzer: str,
-            path1: str, path2: str, old_text: str, new_text: str,
-            record_only_if_settled: bool = False
-            ) -> SpecComparisonResult | None:
-    """
-    Run the rule-based detector on a changed spec pair and record its
-    findings. With record_only_if_settled (hybrid mode), nothing is
-    recorded and None is returned unless it rules on every difference.
-    """
+def _detect(old_text: str, new_text: str, path2: str):
+    """The rule-based detector's ruling on a changed spec pair."""
     # Imported here so that Libadalang is only needed when used
     from lasv import detector  # pylint: disable=import-outside-toplevel
-    detection = detector.detect(old_text, new_text,
-                                os.path.basename(path2))
-    if record_only_if_settled and not detection.settled:
-        return None
+    return detector.detect(old_text, new_text, os.path.basename(path2))
+
+
+def _record_detection(context: LasvContext, crate: str, version: str,
+                      analyzer: str, path1: str, path2: str,
+                      detection) -> SpecComparisonResult:
+    """
+    Record the detector's findings (sound: they always stand) and its
+    abstentions under an analyzer; status ruled or abstained.
+    """
     for change in detection.changes:
         context.emit_change(crate, version, analyzer, ChangeInfo(
             ChangeType.MAJOR if change.severity == "MAJOR"
@@ -332,20 +331,43 @@ def compare_spec_content(
         return SpecComparisonResult(False, False, SpecStatus.COSMETIC)
 
     if analyzer == DETECTOR_ANALYZER:
-        return _detect(context, crate, version, analyzer, path1, path2,
-                       old_text, new_text)
-    if context.hybrid and context.model:
-        # Hybrid: specs the detector fully rules on cost no query
-        settled = _detect(context, crate, version, analyzer, path1, path2,
-                          old_text, new_text, record_only_if_settled=True)
-        if settled is not None:
-            return settled
-
+        return _record_detection(context, crate, version, analyzer,
+                                 path1, path2,
+                                 _detect(old_text, new_text, path2))
     if not context.model:
         print(f"         Changed spec (not analyzed without a model) in "
               f"{_short_name(path2)}")
         return SpecComparisonResult(False, False, SpecStatus.NO_MODEL)
+    if not context.hybrid:
+        return _ask_model(context, crate, version, analyzer, path1, path2,
+                          old_text, new_text)
+    # Hybrid: the detector's findings are sound and always kept; the
+    # model is only asked when they do not decide the spec already
+    detection = _detect(old_text, new_text, path2)
+    if detection.decisive:
+        return _record_detection(context, crate, version, analyzer,
+                                 path1, path2, detection)
+    ruling = _record_detection(context, crate, version, analyzer, path1,
+                               path2, replace(detection, abstained=[]))
+    result = _ask_model(context, crate, version, analyzer, path1, path2,
+                        old_text, new_text,
+                        {(c.severity, c.entity.lower())
+                         for c in detection.changes})
+    return SpecComparisonResult(result.has_major or ruling.has_major,
+                                result.has_minor or ruling.has_minor,
+                                result.status)
 
+
+def _ask_model(context: LasvContext, crate: str, version: str,
+               analyzer: str, path1: str, path2: str, old_text: str,
+               new_text: str,
+               known: set[tuple[str, str]] | None = None
+               ) -> SpecComparisonResult:
+    """
+    Query the model on a changed spec pair and record its changes,
+    except those already recorded as known (severity, lower-case
+    entity) by the detector in hybrid mode.
+    """
     old_code = strip_comments(old_text)
     new_code = strip_comments(new_text)
     if max(len(old_code), len(new_code)) > MAX_SPEC_BYTES:
@@ -390,6 +412,8 @@ def compare_spec_content(
                 return SpecComparisonResult(False, False,
                                             SpecStatus.SUSPECT)
 
+    changes = [c for c in changes
+               if (c[0], c[4].lower()) not in (known or set())]
     if changes:
         print(f"         {_short_name(path2)}:")
     for sev, line_num, col_num, desc, entity, category in changes:
@@ -414,5 +438,6 @@ def compare_spec_content(
                             f"lines) for {_short_name(path2)}"))
         return SpecComparisonResult(False, False, SpecStatus.SUSPECT)
     if not changes:
-        print(f"         No semantic changes in {_short_name(path2)}")
+        print(f"         No {'further ' if known else ''}semantic changes "
+              f"in {_short_name(path2)}")
     return SpecComparisonResult(has_major, has_minor, SpecStatus.SENT)

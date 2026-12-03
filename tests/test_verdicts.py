@@ -198,6 +198,59 @@ def test_hybrid_queries_only_the_residue(tmp_path, context, monkeypatch):
     assert diag["compliant"] == "no"
 
 
+def _hybrid_run(tmp_path, context, monkeypatch, new_b: str,
+                reply: str) -> tuple[dict, list[str]]:
+    """Hybrid diagnosis of spec B changed to new_b; the model replies
+    reply. Returns the diagnosis and the specs queried."""
+    old_b = ("package B is\n   type T is range 1 .. 9;\n   procedure Q;\n"
+             "end B;\n")
+    use_releases(tmp_path, monkeypatch, {**AB_OLD, "b.ads": old_b},
+                 {**AB_OLD, "b.ads": new_b})
+    queried = []
+
+    def fake_query(_model, _old, new, _prompt, _endpoint=None):
+        queried.append(new)
+        return reply, specs.llm.LlmUsage(1, 1, 0.01)
+
+    monkeypatch.setattr(specs.llm, "query_model", fake_query)
+    context.model = "m"
+    context.hybrid = True
+    context.prompt_name = "structured"
+    key = context.analyzer_key()
+    releases.run_diagnosis(context, "c", "1.0.0", "1.1.0", key, False)
+    return context.get_diagnosis("c", "1.1.0", key), queried
+
+
+def test_hybrid_detector_major_needs_no_query(tmp_path, context,
+                                              monkeypatch):
+    # Range narrowed (detector abstains) and Q removed (sound MAJOR)
+    diag, queried = _hybrid_run(
+        tmp_path, context, monkeypatch,
+        "package B is\n   type T is range 1 .. 5;\nend B;\n", "")
+    assert not queried
+    assert diag["compliant"] == "no"
+    assert [c["category"] for c in diag["changes"]] == [
+        "declaration_removed"]
+
+
+def test_hybrid_keeps_detector_minor_when_model_is_asked(
+        tmp_path, context, monkeypatch):
+    # Range narrowed (abstains) and R added (sound minor); the model
+    # repeats R (deduplicated) and says nothing about the range
+    diag, queried = _hybrid_run(
+        tmp_path, context, monkeypatch,
+        "package B is\n   type T is range 1 .. 5;\n   procedure R;\n"
+        "   procedure Q;\nend B;\n",
+        '{"changes": [{"severity": "minor", "line": 3, "col": 4, '
+        '"entity": "R", "category": "declaration_added", '
+        '"description": "R added"}]}')
+    assert len(queried) == 1
+    assert [(c["severity"], c["entity"]) for c in diag["changes"]] == [
+        ("minor", "r")]
+    assert diag["spec_status_counts"] == {"identical": 1, "sent": 1}
+    assert diag["compliant"] == "strict"   # minor bump, minor found
+
+
 def test_context_lock(tmp_path, context):
     from lasv.context import (  # pylint: disable=import-outside-toplevel
         ContextLocked, LasvContext)

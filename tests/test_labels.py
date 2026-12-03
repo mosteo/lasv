@@ -94,3 +94,5 @@ def test_human_and_analyzer_verdicts():
     assert labels.analyzer_verdict(spec, "d") == "undecided"
     assert labels.analyzer_verdict(spec, "x") == "-"
     assert labels.analyzer_verdict(None, "m") == ""
+    spec.findings.append(Finding("d", "MAJOR", 1, 0, "", "", ""))
+    assert labels.analyzer_verdict(spec, "d") == "MAJOR"

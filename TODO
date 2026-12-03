@@ -94,10 +94,13 @@ Audit findings (paper/plan/code-audit.md):
       precision, review pages with the labels as analyzer "human")
 - [ ] Draw the real sample: needs a --detector pass over the study
       population (free, no model) into the study lasv.yaml first
-- [ ] Hybrid drops the detector's findings on specs where it abstains
-      on something (seen in adabots 1.5.0 -> 1.6.0: detector's MAJOR
-      parameter rename lost, model missed it); decide whether hybrid
-      should keep them alongside the model's
+- [x] Hybrid: a detector MAJOR decides the spec, no query (adabots
+      1.5.0 -> 1.6.0 had lost the detector's MAJOR rename, which the
+      model missed); when the model is asked, the detector's findings
+      are kept and duplicates dropped (adabots: 6 -> 4 queries, same 13
+      verdicts)
+- [ ] Paper (JSA27.tex, Instruments Compared): define the hybrid
+      residue as in roadmap-jsa.md ("Hybrid residue")
 - [ ] Human-labelled sample (~60 diffs, codebook) and LLM pilot on v0
 - [ ] Size limit per model context instead of the fixed 64 KB skip
       (119 changed specs skipped today; cost principle, roadmap)
