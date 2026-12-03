@@ -1,11 +1,9 @@
 """
 Release pairs of Alire crates: retrieval, spec comparison and diagnosis.
 """
-import json
 import os
 import re
 import shutil
-import subprocess
 from typing import Iterator, Optional
 
 import semver
@@ -22,7 +20,7 @@ from lasv.context import (
 from lasv import specs as specs_module
 from lasv.specs import SpecComparisonResult, SpecStatus
 from lasv.discovery import comparable, discover_specs
-from lasv import colors
+from lasv import alr, colors
 
 FILES_ANALYZER = "files"
 # Spec statuses not worth a per-spec record in a diagnosis
@@ -34,13 +32,8 @@ def get_release_path(crate: str, version: str) -> str:
     Local path where a release is (or will be) stored, as named by
     `alr get --dirname`.
     """
-    result = subprocess.run(
-        ["alr", "get", "--dirname", f"{crate}={version}"],
-        capture_output=True,
-        text=True,
-        check=True
-    )
-    return resolve_release_dir(crate, result.stdout.strip())
+    return resolve_release_dir(
+        crate, alr.run(["get", "--dirname", f"{crate}={version}"]).strip())
 
 
 def resolve_release_dir(crate: str, dirname: str) -> str:
@@ -270,15 +263,12 @@ def retrieve(context: LasvContext, crate: str, version: str) -> bool:
         parent_path = os.path.dirname(dest_path)
         os.makedirs(parent_path, exist_ok=True)
         print(f"      Retrieving {crate}={version}...")
-        subprocess.run(
-            ["alr", "-C", parent_path, "get", "--only",
-             f"{crate}={version}"],
-            check=True, capture_output=True, text=True
-        )
+        alr.run(["-C", parent_path, "get", "--only",
+                 f"{crate}={version}"])
         context.clear_retrieve_failure(crate, version)
         return True
-    except subprocess.CalledProcessError as e:
-        message = (e.stderr or str(e)).strip()
+    except alr.AlrFailed as e:
+        message = str(e)
         print(colors.red(f"      Error retrieving {crate}={version}: "
                          f"{message}"))
         if dest_path and os.path.exists(dest_path):
@@ -303,22 +293,13 @@ def show_release(target: str) -> Optional[dict]:
     """
     The index manifest of the newest release matching target (a crate
     name, optionally with a version constraint, as alr takes it), or
-    None if there is none.
+    None if there is none (alr prints nothing). Raises alr.AlrError
+    when alr fails: a failure must not pass for "no such release".
     """
-    try:
-        result = subprocess.run(
-            ["alr", "--format", "show", target],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        if result.stdout.strip() == "":
-            return None
-        return json.loads(result.stdout)
-    except (subprocess.CalledProcessError, FileNotFoundError,
-            json.JSONDecodeError) as e:
-        print(f"Error showing {target}: {e}")
-        return None
+    info = alr.run_json(["--format", "show", target])
+    if info is not None and not isinstance(info, dict):
+        raise alr.AlrError(f"alr show {target}: unexpected {info!r:.200}")
+    return info
 
 
 def find_previous_version(crate: str, version: str) -> Optional[str]:

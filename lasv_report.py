@@ -23,7 +23,7 @@ import sys
 
 import yaml
 
-from lasv import report, vetting
+from lasv import alr, report, vetting
 from lasv.context import YAML_LOADER
 
 
@@ -59,4 +59,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    alr.main_guard(main)

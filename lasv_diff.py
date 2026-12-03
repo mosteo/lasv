@@ -24,7 +24,7 @@ from typing import Optional
 
 import yaml
 
-from lasv import releases
+from lasv import alr, releases
 from lasv.discovery import find_crate_root
 
 
@@ -45,7 +45,7 @@ def release_folder(crate: str, version: str) -> Optional[str]:
     """The crate's folder inside a release on disk, or None."""
     try:
         path = releases.get_release_path(crate, version)
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except alr.AlrError:
         return None
     if not os.path.isdir(path):
         return None

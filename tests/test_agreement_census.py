@@ -103,9 +103,8 @@ def test_origin_is_binary():
 
 
 def test_empty_alr_show_means_external(context, monkeypatch):
-    import subprocess  # pylint: disable=import-outside-toplevel
-    from lasv import crates  # pylint: disable=import-outside-toplevel
-    monkeypatch.setattr(crates.subprocess, "run", lambda *a, **k:
-                        subprocess.CompletedProcess(a, 0, "", ""))
+    # pylint: disable=import-outside-toplevel
+    from lasv import alr, crates
+    monkeypatch.setattr(alr, "run", lambda args: "")
     crates.list_crate(context, "curl")
     assert context.data["crates"]["curl"]["external"] is True

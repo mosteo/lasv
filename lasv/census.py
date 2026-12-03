@@ -6,12 +6,11 @@ stage. Releases must already be on disk (see --find-pairs).
 """
 import csv
 import os
-import subprocess
 from collections import Counter
 
 from lasv.context import LasvContext, BumpType
 from lasv.discovery import comparable, discover_specs
-from lasv import releases
+from lasv import alr, releases
 from lasv.llm import Endpoint
 from lasv.specs import (
     SpecStatus, cosmetic_key, model_input, read_spec, removed_context,
@@ -33,7 +32,7 @@ def _release_path(crate: str, version: str) -> str | None:
     """Folder of a release if it is on disk, else None."""
     try:
         path = releases.get_release_path(crate, version)
-    except subprocess.CalledProcessError:
+    except alr.AlrFailed:
         return None
     return path if os.path.isdir(path) else None
 

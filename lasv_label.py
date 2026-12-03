@@ -25,7 +25,7 @@ import sys
 
 import yaml
 
-from lasv import labels, report
+from lasv import alr, labels, report
 from lasv.context import YAML_LOADER
 
 
@@ -81,4 +81,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    alr.main_guard(main)

@@ -147,6 +147,13 @@ Audit findings (paper/plan/code-audit.md):
       a model error; the plain call got it right). Not a pilot result
       Benchmark and study diagnoses refused in the same lasv.yaml
       (agreement, reports and labelling read every crate in it)
+- [x] alr output trusted blindly: with a wrapper script printing a line
+      on stdout (~/bin/alr here), release folders were misnamed and
+      'alr show' JSON failed, which made declares_executables say False
+      (applications back in) and previous versions "not found", all
+      silently. Now every call goes through lasv/alr.py, which refuses
+      an alr whose --version is not alr's line alone (LASV_ALR selects
+      the executable), and failures raise instead of meaning "none"
 Found in the plan review (3 Dec 2026):
 - [x] Detector soundness: an added abstract subprogram, interface
       primitive, or function with a controlling result was ruled minor,

@@ -1,11 +1,9 @@
 """
 This module handles the listing and processing of Alire crates.
 """
-import subprocess
-import json
 from tqdm import tqdm
 from lasv.context import CostLimitReached, LasvContext
-from lasv import releases
+from lasv import alr, releases
 from lasv import colors
 
 
@@ -34,7 +32,6 @@ def list_crate(context: 'LasvContext', crate_name: str) -> None:
     is_external = False
     is_binary = False
     crate_entry = {}
-    show_result = None
 
     # If the crate is already listed, skip it
     if 'crates' in context.data and crate_name in context.data['crates']:
@@ -42,29 +39,17 @@ def list_crate(context: 'LasvContext', crate_name: str) -> None:
         return
 
     try:
-        show_result = subprocess.run(
-            ["alr", "--format", "show", crate_name],
-            capture_output=True,
-            text=True,
-            check=True
-        )
-        show_info = json.loads(show_result.stdout)
-
-        is_binary = origin_is_binary(show_info.get('origin'))
-
-        # Add the 'version' field under the crate name, as 'last_version'
-        crate_entry['last_version'] = show_info.get('version')
-
-    except subprocess.CalledProcessError as e:
-        output = e.stdout or ''
-        if output == '' or 'external' in output:
+        show_info = releases.show_release(crate_name)
+        if show_info is None:
+            # alr prints nothing (exit 0) for crates defined only
+            # externally
             is_external = True
         else:
-            print(f"Error checking crate {crate_name}: {e}")
-    except (FileNotFoundError, json.JSONDecodeError) as e:
-        output = show_result.stdout if show_result else ''
-        # alr prints nothing (exit 0) for crates defined only externally
-        if output.strip() == '' or 'external' in output:
+            is_binary = origin_is_binary(show_info.get('origin'))
+            # The newest version, as 'last_version'
+            crate_entry['last_version'] = show_info.get('version')
+    except alr.AlrFailed as e:
+        if e.output.strip() == '' or 'external' in e.output:
             is_external = True
         else:
             print(f"Error checking crate {crate_name}: {e}")
@@ -91,17 +76,12 @@ def list_crates(context: 'LasvContext') -> None:
         return
 
     try:
-        result = subprocess.run(
-            ["alr", "--format", "search", "--crates"],
-            capture_output=True,
-            text=True,
-            check=True
-        )
-        crates_info = json.loads(result.stdout)
+        crates_info = alr.run_json(["--format", "search", "--crates"])
+        if not isinstance(crates_info, list):
+            raise alr.AlrError(f"alr search: unexpected {crates_info!r:.200}")
         print(f"Listed {len(crates_info)} crates using alr.")
 
-    except (subprocess.CalledProcessError, FileNotFoundError,
-            json.JSONDecodeError) as e:
+    except alr.AlrFailed as e:
         print(f"Error listing crates: {e}")
         context.data['crates'] = {}
         return

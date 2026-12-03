@@ -20,6 +20,7 @@ import os
 import sys
 
 from lasv import agreement
+from lasv import alr
 from lasv import bench
 from lasv import census
 from lasv import crates
@@ -243,4 +244,4 @@ def run_benchmark(context: LasvContext, bench_dir: str,
 
 # Program entry point
 if __name__ == "__main__":
-    lasv_main()
+    alr.main_guard(lasv_main)
