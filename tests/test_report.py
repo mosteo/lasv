@@ -1,7 +1,7 @@
 """The review report: per-spec records, diff pages and the workbook."""
 # pylint: disable=missing-function-docstring
 import openpyxl
-from conftest import release
+from conftest import AB_NEW, AB_OLD, use_releases
 
 from lasv import releases, report, specs
 from lasv.report import DiffRow, Finding
@@ -10,20 +10,10 @@ from lasv.report import DiffRow, Finding
 def _diagnose(tmp_path, context, monkeypatch) -> None:
     """Pair 1.0.0 -> 1.1.0 of crate c: one spec ruled by the detector,
     one sent to the model, one identical, one removed."""
-    paths = {
-        "1.0.0": release(tmp_path, "1.0.0", {
-            "a.ads": "package A is\n   procedure P;\nend A;\n",
-            "b.ads": "package B is\n   type T is range 1 .. 9;\nend B;\n",
-            "c.ads": "package C is end C;\n",
-            "d.ads": "package D is end D;\n"}),
-        "1.1.0": release(tmp_path, "1.1.0", {
-            "a.ads": "package A is\n   procedure P;\n   procedure Q;\n"
-                     "end A;\n",
-            "b.ads": "package B is\n   type T is range 1 .. 5;\nend B;\n",
-            "c.ads": "package C is end C;\n"}),
-    }
-    monkeypatch.setattr(releases, "get_release_path",
-                        lambda crate, version: paths[version])
+    use_releases(tmp_path, monkeypatch,
+                 {**AB_OLD, "c.ads": "package C is end C;\n",
+                  "d.ads": "package D is end D;\n"},
+                 {**AB_NEW, "c.ads": "package C is end C;\n"})
     monkeypatch.setattr(specs.llm, "query_model", lambda *a: (
         "MAJOR (2, 4): range of T narrowed",
         specs.llm.LlmUsage(1, 1, 0.01)))

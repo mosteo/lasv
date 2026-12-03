@@ -1,7 +1,7 @@
 """Bump detection, verdicts and the release-level comparison."""
 # pylint: disable=missing-function-docstring
 import semver
-from conftest import release, write
+from conftest import AB_NEW, AB_OLD, release, use_releases, write
 
 from lasv import releases, specs
 from lasv.context import (
@@ -178,17 +178,7 @@ def test_detector_analyzer_end_to_end(tmp_path, context, monkeypatch):
 
 
 def test_hybrid_queries_only_the_residue(tmp_path, context, monkeypatch):
-    paths = {
-        "1.0.0": release(tmp_path, "1.0.0", {
-            "a.ads": "package A is\n   procedure P;\nend A;\n",
-            "b.ads": "package B is\n   type T is range 1 .. 9;\nend B;\n"}),
-        "1.1.0": release(tmp_path, "1.1.0", {
-            "a.ads": "package A is\n   procedure P;\n   procedure Q;\n"
-                     "end A;\n",
-            "b.ads": "package B is\n   type T is range 1 .. 5;\nend B;\n"}),
-    }
-    monkeypatch.setattr(releases, "get_release_path",
-                        lambda crate, version: paths[version])
+    use_releases(tmp_path, monkeypatch, AB_OLD, AB_NEW)
     queried = []
 
     def fake_query(_model, _old, new, _prompt, _endpoint=None):

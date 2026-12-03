@@ -86,9 +86,18 @@ Audit findings (paper/plan/code-audit.md):
       findings at their lines, abstentions, raw replies); diagnoses now
       keep a per-spec record (status, paths) for all but identical and
       private specs. Replaces the viewer for study work
-- [ ] Blind labelling workbook for the human sample: random ids, diff
-      pages without findings (render_page without findings), dropdowns
-      from the codebook; import back and build the disagreement sheet
+- [x] Blind labelling: lasv_label.py sample (stratified by detector
+      ruled/abstained x bump, seeded, <= 2 per crate, > 200 changed
+      lines excluded and counted; blind pages without versions or
+      paths; labels.xlsx with dropdowns, never overwritten) and compare
+      (human vs every analyzer per item, accuracy, MAJOR recall and
+      precision, review pages with the labels as analyzer "human")
+- [ ] Draw the real sample: needs a --detector pass over the study
+      population (free, no model) into the study lasv.yaml first
+- [ ] Hybrid drops the detector's findings on specs where it abstains
+      on something (seen in adabots 1.5.0 -> 1.6.0: detector's MAJOR
+      parameter rename lost, model missed it); decide whether hybrid
+      should keep them alongside the model's
 - [ ] Human-labelled sample (~60 diffs, codebook) and LLM pilot on v0
 - [ ] Size limit per model context instead of the fixed 64 KB skip
       (119 changed specs skipped today; cost principle, roadmap)

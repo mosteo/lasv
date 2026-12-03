@@ -36,3 +36,24 @@ def release(tmp_path, version: str, units: dict[str, str]) -> str:
     for name, text in units.items():
         write(rel / "src" / name, text)
     return str(rel)
+
+
+# Specs of a two-release pair: A gains a procedure (the detector rules
+# on it), B narrows a range (the detector abstains)
+AB_OLD = {"a.ads": "package A is\n   procedure P;\nend A;\n",
+          "b.ads": "package B is\n   type T is range 1 .. 9;\nend B;\n"}
+AB_NEW = {"a.ads": "package A is\n   procedure P;\n   procedure Q;\n"
+                   "end A;\n",
+          "b.ads": "package B is\n   type T is range 1 .. 5;\nend B;\n"}
+
+
+def use_releases(tmp_path, monkeypatch, old: dict[str, str],
+                 new: dict[str, str]) -> None:
+    """Releases 1.0.0 (old specs) and 1.1.0 (new specs) of crate c on
+    disk, found by LASV without alr."""
+    # pylint: disable=import-outside-toplevel
+    from lasv import releases
+    paths = {"1.0.0": release(tmp_path, "1.0.0", old),
+             "1.1.0": release(tmp_path, "1.1.0", new)}
+    monkeypatch.setattr(releases, "get_release_path",
+                        lambda crate, version: paths[version])

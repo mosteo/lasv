@@ -33,10 +33,13 @@ class Finding:
     category: str
     entity: str
     description: str
+    where: str = ""     # "old" or "new" when known (human labels)
 
     @property
     def side(self) -> str:
         """File the line refers to: removals point into OLD."""
+        if self.where:
+            return self.where
         return "old" if self.category == "declaration_removed" else "new"
 
 
@@ -252,12 +255,19 @@ def collapse(rows: list[DiffRow], keep: set[tuple[str, int]],
     return result
 
 
+def _tokens(line: str) -> list[str]:
+    """Words, runs of blanks and single symbols of a line."""
+    return re.findall(r"\w+|\s+|[^\w\s]", line)
+
+
 def _highlight(a: str, b: str) -> tuple[str, str]:
-    """HTML of two changed lines with their differing parts marked."""
+    """HTML of two changed lines with their differing words marked."""
     out_a, out_b = [], []
+    ta, tb = _tokens(a), _tokens(b)
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
-            None, a, b, autojunk=False).get_opcodes():
-        sa, sb = html.escape(a[i1:i2]), html.escape(b[j1:j2])
+            None, ta, tb, autojunk=False).get_opcodes():
+        sa = html.escape("".join(ta[i1:i2]))
+        sb = html.escape("".join(tb[j1:j2]))
         if tag == "equal":
             out_a.append(sa)
             out_b.append(sb)
@@ -373,7 +383,8 @@ def render_page(title: str, meta: list[tuple[str, str]],
                 notes: str = "") -> str:
     """
     A self-contained HTML page with the side-by-side diff of two specs.
-    Without findings (None) the page is blind: no analyzer output.
+    Without findings (None) the page is blind: no analyzer output, and
+    no file paths, whose folder names give the versions away.
     """
     old_lines, old_note = _lines(old_path)
     new_lines, new_note = _lines(new_path)
@@ -386,11 +397,15 @@ def render_page(title: str, meta: list[tuple[str, str]],
              f"<title>{html.escape(title)}</title>"
              f"<style>{PAGE_STYLE}</style></head><body>"
              f"<h1>{html.escape(title)}</h1>"
-             f'<table class="meta">{meta_html}'
-             f"<tr><td><b>OLD</b></td><td>{html.escape(old_path or '')} "
-             f"{html.escape(old_note)}</td></tr>"
-             f"<tr><td><b>NEW</b></td><td>{html.escape(new_path or '')} "
-             f"{html.escape(new_note)}</td></tr></table>"]
+             f'<table class="meta">{meta_html}']
+    for side, path, note in (("OLD", old_path, old_note),
+                             ("NEW", new_path, new_note)):
+        shown_path = path if findings is not None else ""
+        if shown_path or note:
+            parts.append(f"<tr><td><b>{side}</b></td><td>"
+                         f"{html.escape(shown_path or '')} "
+                         f"{html.escape(note)}</td></tr>")
+    parts.append("</table>")
     if findings is not None:
         parts.append("<h2>Findings</h2>" + _findings_table(findings))
     parts.append(notes)
@@ -490,7 +505,7 @@ def _spec_cell(spec: SpecView, analyzer: str) -> str:
     return " ".join([status] + counts)
 
 
-def _sheet(workbook, title: str, header: list[str], rows: list[list],
+def add_sheet(workbook, title: str, header: list[str], rows: list[list],
            links: dict[int, int] | None = None, widths: dict | None = None,
            verdict_cols: set[int] | None = None):
     """
@@ -632,24 +647,24 @@ def write_workbook(pairs: list[PairView], path: str, source: str) -> None:
 
     pair_head = ["crate", "from", "to", "bump"]
     n = len(analyzers)
-    _sheet(workbook, "Pairs",
+    add_sheet(workbook, "Pairs",
            pair_head + analyzers + ["agree", "specs", "changed specs",
                                     "discovery old", "discovery new"],
            _pairs_rows(pairs, analyzers),
            verdict_cols=set(range(4, 4 + n)))
-    _sheet(workbook, "Diagnoses",
+    add_sheet(workbook, "Diagnoses",
            pair_head + ["analyzer", "verdict", "reason", "specs"]
            + STATUSES + ["changes", "queries", "prompt tokens",
                          "completion tokens", "cost", "lasv", "date"],
            _diagnoses_rows(pairs), widths={"reason": 50},
            verdict_cols={5})
-    _sheet(workbook, "Specs",
+    add_sheet(workbook, "Specs",
            pair_head + ["unit", "diff"] + analyzers
            + ["worst", "context removed", "old path", "new path",
               "page"],
            _specs_rows(pairs, analyzers), links={5: 10 + n},
            widths={"unit": 30, "old path": 50, "new path": 50})
-    _sheet(workbook, "Changes",
+    add_sheet(workbook, "Changes",
            pair_head + ["unit", "analyzer", "severity", "category",
                         "entity", "line", "side", "description", "diff",
                         "page"],
