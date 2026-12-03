@@ -60,3 +60,15 @@ def test_benchmark_run_is_scored_and_idempotent(tmp_path, context):
         header.index("target")]
     page = (tmp_path / "out" / target).read_text()
     assert "label" in page          # the label shown next to findings
+
+
+def test_benchmark_and_study_never_share_a_context():
+    study = {"crates": {"adabots": {}}}
+    both = {"crates": {"adabots": {}, bench.BENCH_CRATE: {}}}
+    only = {"crates": {bench.BENCH_CRATE: {}}}
+    assert bench.mixing_error({}, True) is None
+    assert bench.mixing_error(only, True) is None
+    assert bench.mixing_error(study, False) is None
+    assert bench.mixing_error(study, True)
+    assert bench.mixing_error(only, False)
+    assert bench.mixing_error(both, False)

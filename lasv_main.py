@@ -144,6 +144,11 @@ def lasv_main() -> None:
         agreement.print_summary(context)
         return
 
+    mixing = bench.mixing_error(context.data, bool(args.benchmark))
+    if mixing and not args.fix:
+        print(f"Error: {mixing}.")
+        sys.exit(1)
+
     if args.census:
         if not args.crate:
             crates.list_crates(context)

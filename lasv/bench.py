@@ -21,6 +21,22 @@ LABEL = "label"
 REPORT_FILE = "benchmark.xlsx"
 
 
+def mixing_error(data: dict, benchmark: bool) -> str | None:
+    """
+    Why a run cannot use this context: benchmark and study diagnoses
+    never share a lasv.yaml, since agreement, reports and labelling
+    read every crate in it.
+    """
+    crates = set(data.get("crates") or {})
+    if benchmark and crates - {BENCH_CRATE}:
+        return ("lasv.yaml holds study crates: run --benchmark in its "
+                "own folder")
+    if not benchmark and BENCH_CRATE in crates:
+        return ("lasv.yaml holds the benchmark: run the study in its "
+                "own folder")
+    return None
+
+
 def load_index(bench_dir: str) -> list[dict]:
     """The benchmark's pairs, as listed in its index.jsonl."""
     with open(os.path.join(bench_dir, "index.jsonl"),

@@ -114,14 +114,16 @@ Audit findings (paper/plan/code-audit.md):
 - [x] --agreement also at spec level (Fleiss kappa over worst severity
       per changed spec, same rule as the labelling comparison) and change
       level (changes matched by spec, severity, entity: reported by all
-      vs any repetition; mean Jaccard per spec). Vetting r1: plain model
-      release kappa 0.78, spec 0.89, changes 23/564, Jaccard 0.77;
-      hybrid 1.0 / 1.0 / 28/29 / 0.98. Paper (RQ3): report all three
+      vs any repetition; mean Jaccard per spec). Vetting r1 (code
+      50099a7): plain model release kappa 1.0, spec 0.92 (3 of 148
+      flipped), changes 33/39, Jaccard 0.81; hybrid 1.0 / 1.0 /
+      150/150 / 1.0. Paper (RQ3): report all three
 - [x] Replies missing only their closing brackets are completed and
       accepted (author's decision, 3 Dec 2026): only when the reply ends
       right after a complete element, no string is open and brackets
       match; recorded per query ('repaired') and per diagnosis
-      ('replies_repaired'). Vetting r1: 5 of 39 gpt-oss-120b replies
+      ('replies_repaired'). Vetting r1 (50099a7): 5 of 28 plain
+      gpt-oss-120b replies, none of the hybrid's 8
 - [ ] Draw the real sample: needs a --detector pass over the study
       population (free, no model); only after the vetting run passes
 - [x] Hybrid: a detector MAJOR decides the spec, no query (adabots
@@ -142,6 +144,23 @@ Audit findings (paper/plan/code-audit.md):
       MAJORs called minor); hybrid 143/144, 79 queries (the miss:
       add_defaulted_param-07 read as "parameterless Initialize removed",
       a model error; the plain call got it right). Not a pilot result
+      Benchmark and study diagnoses refused in the same lasv.yaml
+      (agreement, reports and labelling read every crate in it)
+Found in the plan review (3 Dec 2026):
+- [ ] Detector soundness: an added abstract subprogram, interface
+      primitive, or function returning a tagged type of the spec is
+      ruled minor, but breaks every client type extension (must
+      override). Codebook decision needed (recommended MAJOR); the
+      detector should abstain on these at least; benchmark operator
+      add_abstract_primitive. Vetting r1 has none (checked)
+- [ ] Step 7 is not runnable as written: no way to run k=3 on
+      minor+patch only (needs a bump filter, e.g. --bumps minor,patch)
+- [ ] Hybrid figures: the hybrid asks the model exactly the plain
+      query on its residue, so they can be derived from the plain run's
+      records (free, paired comparison) instead of a second run, as
+      roadmap Step 7 says; author's decision
+- [ ] Record the index commit (now a2610551, auto_update off) in the
+      run metadata
 - [ ] Human-labelled sample (~60 diffs, codebook) and LLM pilot on v0
 - [x] Size limit per model context instead of the fixed 64 KB skip:
       context_tokens per model in config.yaml (default 131072), minus
