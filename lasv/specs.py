@@ -252,6 +252,46 @@ def _detect(context: LasvContext, crate: str, version: str, analyzer: str,
     return SpecComparisonResult(has_major, has_minor, SpecStatus.RULED)
 
 
+# Library unit start after the context clause (generic, private, package,
+# procedure, function), used to delimit the context clause
+_UNIT_START = re.compile(
+    r"\b(?:private\s+)?(?:generic|package|procedure|function)\b",
+    re.IGNORECASE)
+
+
+def context_clauses(text: str) -> set[str]:
+    """
+    Units named by the context clause of a spec, as "with:<name>" and
+    "use:<name>" (lower-cased; limited/private with included). Those of
+    a package spec also apply to its child units, which clients may
+    write: removing one is not counted as an API change (codebook C4),
+    but it is recorded.
+    """
+    code = re.sub(r'"[^"]*"', '""', strip_comments(text))
+    # Hide "private" of "private with" (same length, offsets kept) so
+    # that it is not taken for a private library unit
+    masked = re.sub(r"\bprivate(?=\s+with\b)",
+                    lambda m: " " * len(m.group(0)), code,
+                    flags=re.IGNORECASE)
+    start = _UNIT_START.search(masked)
+    prelude = code[:start.start()] if start else code
+    names: set[str] = set()
+    for kind, body in re.findall(
+            r"\b(?:limited\s+)?(?:private\s+)?(with|use(?:\s+type)?)"
+            r"\s+([^;]+);", prelude, flags=re.IGNORECASE):
+        tag = "with" if kind.lower() == "with" else "use"
+        for name in body.split(","):
+            name = " ".join(name.split()).lower()
+            if name:
+                names.add(f"{tag}:{name}")
+    return names
+
+
+def removed_context(old_text: str, new_text: str) -> list[str]:
+    """Context clause entries present in OLD and gone in NEW."""
+    return sorted(context_clauses(old_text) - context_clauses(new_text))
+
+
 def _short_name(path: str) -> str:
     """Parent folder and file name, for console output."""
     return os.path.join(os.path.basename(os.path.dirname(path)),
@@ -280,6 +320,13 @@ def compare_spec_content(
     if old_text == new_text:
         print(f"         Identical spec in {_short_name(path2)}")
         return SpecComparisonResult(False, False, SpecStatus.IDENTICAL)
+    removed = removed_context(old_text, new_text)
+    diag = context.get_diagnosis(crate, version, analyzer)
+    if removed and diag is not None:
+        # Not an API change (codebook C4), but reported: child units
+        # written by clients inherit the parent spec's context clause
+        diag.setdefault('context_removed', {})[
+            os.path.basename(path2)] = removed
     if cosmetic_key(old_text) == cosmetic_key(new_text):
         print(f"         Cosmetic-only changes in {_short_name(path2)}")
         return SpecComparisonResult(False, False, SpecStatus.COSMETIC)

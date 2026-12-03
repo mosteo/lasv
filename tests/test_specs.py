@@ -183,3 +183,26 @@ def test_structured_prompt_gives_up_as_suspect(tmp_path, context,
     result = specs.compare_spec_content(context, "c", "1.1.0", "an",
                                         old, new)
     assert result.status == SpecStatus.SUSPECT
+
+
+def test_context_clause_removal_is_recorded_not_a_change(
+        tmp_path, context):
+    old, new = _pair(tmp_path,
+                     "with Ada.Containers;\nuse type X.T;\n"
+                     "package A is end A;\n",
+                     "package A is end A;\n")
+    context.start_diagnosis("c", "1.1.0", "an")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "an",
+                                        old, new)
+    assert result.status == SpecStatus.NO_MODEL
+    assert not (result.has_major or result.has_minor)
+    assert context.get_diagnosis("c", "1.1.0", "an")["context_removed"] \
+        == {"a.ads": ["use:x.t", "with:ada.containers"]}
+
+
+def test_context_clauses_parse():
+    text = ("with A.B, C; -- x\nlimited with D;\nprivate with E;\n"
+            "use type F.T;\nprivate generic\n   with procedure P;\n"
+            "package G is end G;\n")
+    assert specs.context_clauses(text) == {
+        "with:a.b", "with:c", "with:d", "with:e", "use:f.t"}

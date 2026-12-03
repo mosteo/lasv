@@ -13,12 +13,14 @@ from lasv.context import LasvContext, BumpType
 from lasv.discovery import comparable, discover_specs
 from lasv import releases
 from lasv.specs import (
-    MAX_SPEC_BYTES, SpecStatus, cosmetic_key, read_spec, strip_comments)
+    MAX_SPEC_BYTES, SpecStatus, cosmetic_key, read_spec, removed_context,
+    strip_comments)
 
 FIELDS = [
     "crate", "v1", "v2", "bump", "missing", "discovery_old",
     "discovery_new", "specs_total", "identical", "cosmetic", "changed",
     "too_large", "added", "removed", "private", "unmatched",
+    "context_removed",
     "chars_verbatim",
     "chars_noncosmetic", "chars_stripped",
     # Rule-based detector over the changed specs (with --detector)
@@ -65,6 +67,8 @@ def census_pair(crate: str, v1: str, v2: str, bump: BumpType,
         if old_text == new_text:
             row[SpecStatus.IDENTICAL.value] += 1
             continue
+        if removed_context(old_text, new_text):
+            row["context_removed"] += 1
         verbatim = len(old_text) + len(new_text)
         row["chars_verbatim"] += verbatim
         if cosmetic_key(old_text) == cosmetic_key(new_text):
@@ -128,6 +132,7 @@ def print_totals(rows: list[dict]) -> None:
         total = by_bump.setdefault(row["bump"], Counter())
         crates.setdefault(row["bump"], set()).add(row["crate"])
         total["pairs"] += 1
+        total["context_pairs"] += 1 if row["context_removed"] else 0
         total["missing"] += 1 if row["missing"] else 0
         total["no_change"] += 1 if not row["missing"] and not (
             row["changed"] or row["too_large"] or row["added"]
@@ -148,6 +153,9 @@ def print_totals(rows: list[dict]) -> None:
               f"{t['cosmetic']:6d} {t['too_large']:5d} {t['added']:5d} "
               f"{t['removed']:5d} {t['chars_verbatim'] / 1e6:9.2f} "
               f"{t['chars_stripped'] / 1e6:11.2f}")
+    print("Pairs removing a context clause entry from a spec (codebook "
+          "C4): " + ", ".join(f"{b} {t['context_pairs']}"
+                              for b, t in by_bump.items()))
     ruled = sum(t["lal_ruled"] for t in by_bump.values())
     abstained = sum(t["lal_abstained"] for t in by_bump.values())
     if ruled + abstained:
