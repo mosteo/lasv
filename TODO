@@ -75,8 +75,8 @@ Audit findings (paper/plan/code-audit.md):
 
 ## Evaluation (paper/plan/roadmap-jsa.md)
 - [x] Cost of full pass estimated (roadmap §1; naive ~$400-600 frontier)
-- [ ] Census refresh: population is 750 pairs (240 crates, 990
-      releases); only 479 were downloaded so far, fetch the rest
+- [x] Census refresh (index a2610551, 2 Dec 2026): 1,163 pairs, 1,072
+      analyzable; 103 releases unretrievable (91 pairs excluded)
 - [x] Mutation benchmark v0: lasv_mutate.py, 12 operators x 12 pairs
       from distinct crates, GNAT syntax-checked (paper/data/benchmark-v0);
       detector: 0 wrong, rules 60/144, abstains on semantic categories
@@ -110,10 +110,14 @@ Audit findings (paper/plan/code-audit.md):
 - [ ] Paper (JSA27.tex, Instruments Compared): define the hybrid
       residue as in roadmap-jsa.md ("Hybrid residue")
 - [ ] Human-labelled sample (~60 diffs, codebook) and LLM pilot on v0
-- [ ] Size limit per model context instead of the fixed 64 KB skip
-      (119 changed specs skipped today; cost principle, roadmap)
-- [ ] Vetting run (roadmap Step 6): pick 6-8 covering pairs, all
-      analyzers with --all-specs, author's checklist; then tag study-v1
+- [x] Size limit per model context instead of the fixed 64 KB skip:
+      context_tokens per model in config.yaml (default 131072), minus
+      max_tokens or a 16K reply reserve; requests sized at 3 chars/token
+      on the text actually sent; skipped specs recorded with their size
+      (diag 'too_large'), context_tokens in run metadata. Of the 120
+      public specs over 64 KB: 33 exceed a 131K window, 4 a 1M one
+- [ ] Set context_tokens in config.yaml for every pilot/study model
+      (OpenRouter's context_length, or the ZDR provider's if smaller)
 - [x] Codebook: decided in paper/plan/codebook.md; was: how to label
       an added defaulted parameter
       (compatible for calls, breaks renamings and access-to-subprogram,

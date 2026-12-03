@@ -12,9 +12,10 @@ from collections import Counter
 from lasv.context import LasvContext, BumpType
 from lasv.discovery import comparable, discover_specs
 from lasv import releases
+from lasv.llm import Endpoint
 from lasv.specs import (
-    MAX_SPEC_BYTES, SpecStatus, cosmetic_key, read_spec, removed_context,
-    strip_comments)
+    SpecStatus, cosmetic_key, model_input, read_spec, removed_context,
+    strip_comments, tokens_over_budget)
 
 FIELDS = [
     "crate", "v1", "v2", "bump", "missing", "discovery_old",
@@ -38,8 +39,12 @@ def _release_path(crate: str, version: str) -> str | None:
 
 
 def census_pair(crate: str, v1: str, v2: str, bump: BumpType,
-                detector: bool = False) -> dict:
-    """One census row for the pair v1 -> v2."""
+                detector: bool = False,
+                prompt_name: str = "structured") -> dict:
+    """
+    One census row for the pair v1 -> v2. Specs count as too large when
+    the request would not fit a model with the default context window.
+    """
     row: dict = {f: 0 for f in FIELDS}
     row.update(crate=crate, v1=v1, v2=v2, bump=bump.value, missing="",
                discovery_old="", discovery_new="")
@@ -76,8 +81,9 @@ def census_pair(crate: str, v1: str, v2: str, bump: BumpType,
             continue
         stripped = (len(strip_comments(old_text))
                     + len(strip_comments(new_text)))
-        if max(len(strip_comments(old_text)),
-               len(strip_comments(new_text))) > MAX_SPEC_BYTES:
+        if tokens_over_budget(prompt_name, Endpoint(),
+                              *model_input(prompt_name, old_text,
+                                           new_text)):
             row["too_large"] += 1
             continue
         row["changed"] += 1
@@ -114,7 +120,8 @@ def run_census(context: LasvContext, crates: list[str],
             continue
         print(f"Census: {crate}")
         for v1, v2, bump in releases.iter_pairs(crate, last):
-            rows.append(census_pair(crate, v1, v2, bump, detector))
+            rows.append(census_pair(crate, v1, v2, bump, detector,
+                                    context.prompt_name))
     with open(filename, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=FIELDS)
         writer.writeheader()

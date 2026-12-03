@@ -490,7 +490,8 @@ LEGEND = [
     ("abstained", "Detector left some difference undecided."),
     ("sent", "Sent to the model; the reply was valid."),
     ("suspect", "Sent, but the reply was invalid or truncated."),
-    ("too_large", "Changed, above the size limit; not analyzed."),
+    ("too_large", "Changed, but does not fit the model's context "
+                  "window; not analyzed."),
     ("no_model", "Changed; the analyzer cannot read contents (files)."),
     (NO_STATUS, "Not reached: the verdict was already decided."),
 ]

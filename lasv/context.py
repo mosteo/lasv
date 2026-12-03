@@ -242,6 +242,7 @@ class LasvContext:
                 api_base: http://localhost:1234/v1
                 api_key_env: null    # no key needed
                 params: {temperature: 0, max_tokens: 8192}
+                context_tokens: 131072   # model's context window
         - max_unknown_costs: queries without a reported cost tolerated
           under --max-cost (default 3)
         """
@@ -277,7 +278,9 @@ class LasvContext:
                 api_base=settings.get("api_base", Endpoint.api_base),
                 api_key_env=settings.get("api_key_env",
                                          Endpoint.api_key_env),
-                params=dict(settings.get("params") or {}))
+                params=dict(settings.get("params") or {}),
+                context_tokens=int(settings.get(
+                    "context_tokens", Endpoint.context_tokens)))
 
         if "max_unknown_costs" in config:
             self.max_unknown_costs = int(config["max_unknown_costs"])
@@ -492,6 +495,7 @@ class LasvContext:
                     prompt.encode('utf-8')).hexdigest(),
                 'api_base': endpoint.api_base,
                 'params': endpoint.params,
+                'context_tokens': endpoint.context_tokens,
             })
         return meta
 

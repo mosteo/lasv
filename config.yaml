@@ -2,3 +2,8 @@ blacklist:
   - dynamo
   - functional
 prompt: "structured"
+models:
+  # context_tokens: the model's context window; changed specs whose
+  # request does not fit (leaving room for the reply) are "too_large"
+  openai/gpt-oss-120b:
+    context_tokens: 131072

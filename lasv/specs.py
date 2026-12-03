@@ -12,7 +12,6 @@ from lasv import llm
 from lasv import colors
 from lasv import prompts
 
-MAX_SPEC_BYTES = 64 * 1024
 DETECTOR_ANALYZER = "lal"   # the rule-based detector's analyzer key
 
 
@@ -24,7 +23,8 @@ class SpecStatus(Enum):
     REMOVED = "removed"          # public spec only in the old release
     PRIVATE = "private"          # private package in both releases
     NO_MODEL = "no_model"        # content differs, but no model given
-    TOO_LARGE = "too_large"      # changed, but above MAX_SPEC_BYTES
+    TOO_LARGE = "too_large"      # changed, but does not fit the
+                                 # model's context window
     SENT = "sent"                # changed, sent to the model
     SUSPECT = "suspect"          # sent, but the reply could not be parsed
     UNMATCHED = "unmatched"      # added/removed, but releases discovered
@@ -217,6 +217,28 @@ def number_lines(text: str) -> str:
                    enumerate(text.splitlines(keepends=True), 1))
 
 
+def model_input(prompt_name: str, old_text: str, new_text: str
+                ) -> tuple[str, str]:
+    """
+    The two spec texts as a model receives them: comments stripped, and
+    lines numbered for the structured prompts.
+    """
+    old_code, new_code = strip_comments(old_text), strip_comments(new_text)
+    if prompt_name in prompts.JSON_PROMPTS:
+        return number_lines(old_code), number_lines(new_code)
+    return old_code, new_code
+
+
+def tokens_over_budget(prompt_name: str, endpoint: llm.Endpoint,
+                       old_code: str, new_code: str) -> int:
+    """
+    Estimated input tokens of a request, if they exceed what the model's
+    context window allows (leaving room for the reply); else 0.
+    """
+    tokens = llm.estimate_tokens(prompt_name, old_code, new_code)
+    return tokens if tokens > endpoint.input_budget() else 0
+
+
 def _detect(old_text: str, new_text: str, path2: str):
     """The rule-based detector's ruling on a changed spec pair."""
     # Imported here so that Libadalang is only needed when used
@@ -368,18 +390,23 @@ def _ask_model(context: LasvContext, crate: str, version: str,
     except those already recorded as known (severity, lower-case
     entity) by the detector in hybrid mode.
     """
-    old_code = strip_comments(old_text)
-    new_code = strip_comments(new_text)
-    if max(len(old_code), len(new_code)) > MAX_SPEC_BYTES:
+    old_code, new_code = model_input(context.prompt_name, old_text,
+                                     new_text)
+    endpoint = context.endpoint()
+    excess = tokens_over_budget(context.prompt_name, endpoint, old_code,
+                                new_code)
+    if excess:
         print(colors.yellow(
-            f"         Skipping large changed spec (>64k): "
-            f"{_short_name(path2)}"
-        ))
+            f"         Skipping changed spec too large for the model: "
+            f"{_short_name(path2)} (~{excess} tokens, budget "
+            f"{endpoint.input_budget()})"))
+        diag = context.get_diagnosis(crate, version, analyzer)
+        if diag is not None:
+            diag.setdefault('too_large', {})[
+                os.path.basename(path2)] = excess
         return SpecComparisonResult(False, False, SpecStatus.TOO_LARGE)
 
     structured = context.prompt_name in prompts.JSON_PROMPTS
-    if structured:
-        old_code, new_code = number_lines(old_code), number_lines(new_code)
 
     # Structured replies that break the schema are retried once
     attempts = 2 if structured else 1

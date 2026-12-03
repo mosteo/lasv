@@ -95,13 +95,34 @@ def test_model_gets_configured_prompt_and_stripped_text(
     assert changes[0]["severity"] == "minor"
 
 
-def test_large_changed_spec_is_skipped(tmp_path, context, monkeypatch):
-    monkeypatch.setattr(specs, "MAX_SPEC_BYTES", 10)
+def test_spec_too_large_for_the_model_is_skipped(tmp_path, context,
+                                                  monkeypatch):
+    monkeypatch.setattr(specs.llm, "query_model", None)   # never called
     context.model = "some/model"
+    budget = specs.llm.estimate_tokens(context.prompt_name, "", "")
+    # A window that leaves room for the prompt alone, not the specs
+    context.endpoints["some/model"] = specs.llm.Endpoint(
+        context_tokens=budget + specs.llm.REPLY_RESERVE_TOKENS)
     old, new = _pair(tmp_path, "package A is end A;\n",
                      "package A is X : Integer; end A;\n")
+    context.start_diagnosis("c", "1.1.0", "x")
     result = specs.compare_spec_content(context, "c", "1.1.0", "x", old, new)
     assert result.status == SpecStatus.TOO_LARGE
+    assert context.get_diagnosis("c", "1.1.0", "x")["too_large"]["a.ads"]
+
+
+def test_input_budget_and_estimate():
+    endpoint = specs.llm.Endpoint(context_tokens=100_000,
+                                  params={"max_tokens": 20_000})
+    assert endpoint.input_budget() == 80_000
+    assert specs.llm.Endpoint().input_budget() == (
+        specs.llm.DEFAULT_CONTEXT_TOKENS - specs.llm.REPLY_RESERVE_TOKENS)
+    small = specs.llm.estimate_tokens("structured", "a" * 300, "b" * 300)
+    big = specs.llm.estimate_tokens("structured", "a" * 3000, "b" * 300)
+    assert big - small == 2700 // specs.llm.CHARS_PER_TOKEN
+    # Structured requests are sized with their line numbers
+    old, new = specs.model_input("structured", "X; -- c\n", "Y;\n")
+    assert (old, new) == ("   1| X;\n", "   1| Y;\n")
 
 
 def test_parse_reply_tolerates_format_variations():

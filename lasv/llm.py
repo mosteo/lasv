@@ -18,6 +18,14 @@ from lasv import colors
 NON_RETRYABLE = {400, 401, 402, 403, 404}
 REQUEST_TIMEOUT = 300  # seconds; reasoning models can be slow
 OPENROUTER_BASE = "https://openrouter.ai/api/v1"
+# Context window assumed for models without context_tokens in
+# config.yaml (set it for every study model)
+DEFAULT_CONTEXT_TOKENS = 131_072
+# Room kept for the reply, reasoning included, when max_tokens is unset
+REPLY_RESERVE_TOKENS = 16_384
+# Characters per token assumed when sizing a request: low (Ada code with
+# line numbers runs at ~3.5-4), so that requests are never undersized
+CHARS_PER_TOKEN = 3
 
 
 @dataclass(frozen=True)
@@ -31,6 +39,13 @@ class Endpoint:
     # Extra request fields, e.g. {"reasoning": {"effort": "low"},
     # "max_tokens": 8192, "temperature": 0, "seed": 1}
     params: dict = field(default_factory=dict)
+    # Context window of the model, in tokens
+    context_tokens: int = DEFAULT_CONTEXT_TOKENS
+
+    def input_budget(self) -> int:
+        """Tokens a request may use, leaving room for the reply."""
+        reply = int(self.params.get("max_tokens") or REPLY_RESERVE_TOKENS)
+        return self.context_tokens - reply
 
     def api_key(self) -> str | None:
         """The API key from the environment, if one is needed."""
@@ -97,6 +112,19 @@ def _backoff(retry_count: int, base_delay: int = 1,
     return min(base_delay * (2 ** retry_count), max_delay)
 
 
+def user_content(spec1_content: str, spec2_content: str) -> str:
+    """The user message of a comparison request."""
+    return f"OLD:\n{spec1_content}\n\nNEW:\n{spec2_content}"
+
+
+def estimate_tokens(prompt_name: str, spec1_content: str,
+                    spec2_content: str) -> int:
+    """Upper estimate of the input tokens of a comparison request."""
+    chars = len(prompts.INSTRUCTIONS[prompt_name]) + len(
+        user_content(spec1_content, spec2_content))
+    return -(-chars // CHARS_PER_TOKEN)
+
+
 def query_model(
     model: str, spec1_content: str, spec2_content: str,
     prompt_name: str, endpoint: Endpoint = Endpoint(),
@@ -113,7 +141,6 @@ def query_model(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     prompt = prompts.INSTRUCTIONS[prompt_name]
-    user_content = f"OLD:\n{spec1_content}\n\nNEW:\n{spec2_content}"
     sent_system_chars = len(prompt)
     sent_spec_chars = len(spec1_content) + len(spec2_content)
 
@@ -132,7 +159,8 @@ def query_model(
             sent_params["provider"] = provider
     body = {"model": model,
             "messages": [{"role": "system", "content": prompt},
-                         {"role": "user", "content": user_content}],
+                         {"role": "user", "content": user_content(
+                             spec1_content, spec2_content)}],
             **sent_params}
 
     max_retries = 6
