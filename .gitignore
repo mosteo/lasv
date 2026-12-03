@@ -1,8 +1,8 @@
 .*.swp
 
-lasv.yaml*
+/lasv.yaml*
 .lasv_view.yaml
 __pycache__
 releases
-report
+/report
 venv

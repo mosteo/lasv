@@ -105,10 +105,12 @@ Audit findings (paper/plan/code-audit.md):
       checklist per pair and per changed spec (dropdowns), and every
       .ads file of each release marked included/private/not included
 - [ ] Vetting run round 1 (before the pilot; author's rule: nothing at
-      population scale until a hand-vetted run is fully correct): 8
-      pairs, files + lal + gpt-oss-120b + hybrid, --all-specs, own
-      folder/context; report + vetting sheet. Round 2 after the pilot
-      with the chosen models; the pairs become a regression set
+      population scale until a hand-vetted run is fully correct): 9
+      library pairs + 1 excluded (aflex), files + lal + gpt-oss-120b +
+      hybrid, --all-specs, own folder/context; report + vetting sheet.
+      Run and stored (paper/data/vetting-r1, code 50099a7): waiting for
+      the author's vetting. Round 2 after the pilot with the chosen
+      models; the pairs become a regression set
 - [x] --agreement also at spec level (Fleiss kappa over worst severity
       per changed spec, same rule as the labelling comparison) and change
       level (changes matched by spec, severity, entity: reported by all
