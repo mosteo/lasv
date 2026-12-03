@@ -27,6 +27,29 @@ def test_summary_counts_flips(context):
     assert row["no_majority"] == 0
 
 
+def test_spec_and_change_agreement(context):
+    # Two repetitions agree on the release verdict ("no") but not on
+    # the changes: B's MAJOR is seen by one only, A's minor by both
+    found = {"m(p)": [("a", "minor", "Q"), ("b", "MAJOR", "T")],
+             "m(p)#2": [("a", "minor", "q"), ("a", "minor", "R")]}
+    for key, changes in found.items():
+        context.start_diagnosis("c", "1.1.0", key, from_version="1.0.0")
+        diag = context.get_diagnosis("c", "1.1.0", key)
+        diag["compliant"] = "no"
+        diag["specs"] = {u: {"status": "sent", "old": f"o/{u}.ads",
+                             "new": f"n/{u}.ads"} for u in ("a", "b")}
+        diag["changes"] = [{"severity": sev, "line": 1, "col": 1,
+                            "description": "", "entity": entity,
+                            "filename": f"n/{unit}.ads"}
+                           for unit, sev, entity in changes]
+    row = agreement.summarize(context)[0]
+    assert row["flipped"] == 0    # kappa undefined: one release
+    assert row["specs"] == 2 and row["specs_flipped"] == 1
+    # a: {minor q} both, {minor r} one; b: {MAJOR t} one
+    assert (row["changes_all"], row["changes_any"]) == (1, 3)
+    assert row["mean_jaccard"] == (0.5 + 0.0) / 2
+
+
 def test_analyzer_keys(context):
     context.model = "m"
     context.repetitions = 3
