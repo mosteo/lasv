@@ -602,6 +602,7 @@ def _diagnoses_rows(pairs: list[PairView]) -> list[list]:
                 d.get("specs_total"),
                 *[counts.get(s, 0) for s in STATUSES],
                 len(d.get("changes") or []), len(queries),
+                d.get("replies_repaired", 0),
                 sum(q.get("prompt_tokens") or 0 for q in queries),
                 sum(q.get("completion_tokens") or 0 for q in queries),
                 d.get("llm_cost"), run.get("lasv_version", ""),
@@ -668,7 +669,8 @@ def write_workbook(pairs: list[PairView], path: str, source: str) -> None:
            verdict_cols=set(range(4, 4 + n)))
     add_sheet(workbook, "Diagnoses",
            pair_head + ["analyzer", "verdict", "reason", "specs"]
-           + STATUSES + ["changes", "queries", "prompt tokens",
+           + STATUSES + ["changes", "queries", "repaired",
+                         "prompt tokens",
                          "completion tokens", "cost", "lasv", "date"],
            _diagnoses_rows(pairs), widths={"reason": 50},
            verdict_cols={5})
