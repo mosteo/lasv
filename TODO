@@ -71,7 +71,11 @@ Audit findings (paper/plan/code-audit.md):
 - [x] Core modules: lines <= 79 cols, type hints (D5; lasv_view.py
       still has ~100 long lines; prompts.py line 37 kept to preserve the
       'detailed' prompt hash)
-- [ ] Why are dynamo and functional blacklisted? Record the reason
+- [ ] Blacklist (dynamo, functional): no recorded reason; both are
+      silently out of the census. Investigated 3 Dec: it is really a
+      population question (applications: 67 crates, 264 pairs declare
+      executables); author to decide, see roadmap-jsa.md section 4.
+      Then replace the blacklist by a stated rule
 
 ## Evaluation (paper/plan/roadmap-jsa.md)
 - [x] Cost of full pass estimated (roadmap §1; naive ~$400-600 frontier)
