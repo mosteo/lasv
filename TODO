@@ -28,6 +28,8 @@
       (tests/, run with pytest; reply parsing waits for JSON output)
 - [x] pytest job in .github/workflows/pylint.yml (separate from pylint,
       which has been failing on every push for style warnings)
+- [x] .pylintrc: fail-under 9.0, max-line-length 80 (coding standard);
+      all non-design findings fixed (score 9.85)
 Audit findings (paper/plan/code-audit.md):
 - [x] Spec discovery from alire.toml + GPR Source_Dirs, subdir crates,
       scan fallback, method recorded (A1, A2); releases on disk with no

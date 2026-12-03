@@ -22,8 +22,10 @@ from lasv.llm import Endpoint, LlmUsage
 
 
 # PyYAML's C implementation, when present, is ~5x faster on large files
+# pylint: disable=invalid-name  # aliases of classes, used as constants
 YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+# pylint: enable=invalid-name
 CHECKPOINT_SECONDS = 60
 
 
@@ -98,7 +100,8 @@ def fix_context_data(context: "LasvContext") -> int:
     Normalize stored model keys by removing ':free' suffixes.
     Returns the number of keys updated.
     """
-    from lasv import releases
+    # Imported here: releases imports this module
+    from lasv import releases  # pylint: disable=import-outside-toplevel
     fixed_count = 0
     crates_data = context.data.get("crates", {})
     release_entries = []

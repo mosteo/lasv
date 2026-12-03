@@ -1,0 +1,9 @@
+# Pylint settings for CI (.github/workflows/pylint.yml).
+[MAIN]
+# Fail when the overall score drops below this. Design-size messages
+# (too many locals/branches/arguments) are tolerated within this margin.
+fail-under=9.0
+
+[FORMAT]
+# coding-standard.md: lines never exceed 80 characters
+max-line-length=80

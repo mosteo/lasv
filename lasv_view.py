@@ -6,30 +6,33 @@ This module provides a PyQt6-based tree view to browse crates, releases,
 and their analysis results stored in lasv.yaml.
 """
 
-import sys
-import yaml
 import difflib
+import sys
 from functools import partial
 from pathlib import Path
 from typing import Any, Optional
+
+import yaml
 
 try:
     from PyQt6.QtWidgets import (
         QApplication, QMainWindow, QTreeView, QTextEdit, QSplitter,
         QVBoxLayout, QHBoxLayout, QWidget, QPushButton, QLineEdit,
-        QLabel, QMessageBox, QToolBar, QMenu, QCheckBox
+        QLabel, QMessageBox, QMenu, QCheckBox
     )
     from PyQt6.QtCore import (
-        Qt, QAbstractItemModel, QModelIndex, pyqtSignal, QItemSelectionModel, QProcess
+        Qt, QAbstractItemModel, QModelIndex, QItemSelectionModel, QProcess
     )
-    from PyQt6.QtGui import QAction, QIcon, QFont, QColor, QFontMetrics, QPalette
-    from PyQt6.QtWidgets import QStyledItemDelegate, QStyle, QStyleOptionViewItem
+    from PyQt6.QtGui import QFont, QColor, QFontMetrics, QPalette
+    from PyQt6.QtWidgets import (
+        QStyledItemDelegate, QStyle, QStyleOptionViewItem)
 except ImportError:
     print("Error: PyQt6 is not installed.")
     print("Please install it with: pip install PyQt6")
     sys.exit(1)
 
-from lasv.context import ContextLocked, LasvContext
+from lasv.context import ContextLocked, LasvContext, YAML_LOADER
+from lasv.specs import read_spec
 from lasv import releases
 
 
@@ -70,6 +73,7 @@ class TreeItemDelegate(QStyledItemDelegate):
     """Custom delegate to colorize agreement/conflict tag for crate items."""
 
     def paint(self, painter, option, index):
+        """Draw the item, colouring its trailing [tag]."""
         item = index.internalPointer()
         if item and item.item_type in ["crate", "diagnosis", "analyzer"]:
             if item.item_type in ["crate", "diagnosis"]:
@@ -82,7 +86,7 @@ class TreeItemDelegate(QStyledItemDelegate):
                     tag_color = QColor(0, 150, 0)
                 elif compliance == "lax":
                     tag_color = QColor(200, 150, 0)
-                elif compliance == "no" or compliance == "error":
+                elif compliance in ("no", "error"):
                     tag_color = QColor(200, 0, 0)
                 else:
                     super().paint(painter, option, index)
@@ -110,8 +114,10 @@ class TreeItemDelegate(QStyledItemDelegate):
                 opt = QStyleOptionViewItem(option)
                 self.initStyleOption(opt, index)
                 opt.text = ""
-                style = opt.widget.style() if opt.widget else QApplication.style()
-                style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+                style = (opt.widget.style() if opt.widget
+                         else QApplication.style())
+                style.drawControl(QStyle.ControlElement.CE_ItemViewItem,
+                                  opt, painter, opt.widget)
 
                 painter.save()
                 rect = opt.rect.adjusted(4, 0, 0, 0)
@@ -154,6 +160,60 @@ class LasvTreeModel(QAbstractItemModel):
         self.filter_not_analyzed = False  # Filter disabled by default
         self.load_data()
 
+    @staticmethod
+    def _leaf(data: Any, parent: 'LasvTreeItem', item_type: str,
+              name: str) -> 'LasvTreeItem':
+        """Create a child item of the given type and add it to parent."""
+        item = LasvTreeItem(data, parent)
+        item.item_type = item_type
+        item.display_name = name
+        parent.add_child(item)
+        return item
+
+    def _add_analyzer_item(self, diag_item: 'LasvTreeItem',
+                           analyzer_name: str,
+                           analyzer_data: dict) -> None:
+        """Add one analyzer's diagnosis (verdict, counts, changes)."""
+        name = analyzer_name
+        if 'compliant' in analyzer_data:
+            name = f"{analyzer_name} [{analyzer_data['compliant']}]"
+        analyzed = analyzer_data.get("specs_analyzed")
+        skipped = analyzer_data.get("specs_skipped")
+        total = analyzer_data.get("specs_total")
+        if analyzed is not None and total is not None:
+            skipped_text = f"/{skipped}" if skipped is not None else ""
+            name += f" ({analyzed}{skipped_text}/{total})"
+        analyzer_item = self._leaf(analyzer_data, diag_item, "analyzer",
+                                   name)
+
+        if 'compliant' in analyzer_data:
+            comp_text = analyzer_data['compliant']
+            display = f"Compliance: {comp_text}"
+            if comp_text != "strict" and 'noncompliance' in analyzer_data:
+                display = f"{display} - {analyzer_data['noncompliance']}"
+            self._leaf({'text': comp_text}, analyzer_item, "compliance",
+                       display)
+        if 'all_specs' in analyzer_data:
+            self._leaf({'text': analyzer_data['all_specs']}, analyzer_item,
+                       "all_specs",
+                       f"All specs: {analyzer_data['all_specs']}")
+        if 'noncompliance' in analyzer_data:
+            self._leaf({'text': analyzer_data['noncompliance']},
+                       analyzer_item, "noncompliance",
+                       "Noncompliance Reason")
+        if 'changes' in analyzer_data:
+            changes = analyzer_data['changes']
+            count = len(changes) if isinstance(changes, list) else 0
+            changes_item = self._leaf({'text': changes}, analyzer_item,
+                                      "changes", f"Changes ({count})")
+            for change in changes if isinstance(changes, list) else []:
+                if isinstance(change, dict):
+                    self._leaf(
+                        change, changes_item, "change_item",
+                        f"{change.get('severity', 'UNKNOWN')} "
+                        f"({change.get('line', 0)}, {change.get('col', 0)})"
+                        f": {change.get('description', 'No description')}")
+
     def load_data(self):
         """Load data from lasv.yaml and build tree structure."""
         self.beginResetModel()
@@ -170,7 +230,8 @@ class LasvTreeModel(QAbstractItemModel):
             if isinstance(changes, list):
                 if any(change.get("severity") == "MAJOR" for change in changes):
                     severity = "major"
-                elif any(change.get("severity") == "minor" for change in changes):
+                elif any(change.get("severity") == "minor"
+                         for change in changes):
                     severity = "minor"
                 else:
                     severity = "none"
@@ -178,8 +239,8 @@ class LasvTreeModel(QAbstractItemModel):
             return f"{compliance}:none"
 
         try:
-            with open(self.yaml_path, 'r') as f:
-                data = yaml.safe_load(f)
+            with open(self.yaml_path, 'r', encoding='utf-8') as f:
+                data = yaml.load(f, Loader=YAML_LOADER)
 
             if not data or 'crates' not in data:
                 self.endResetModel()
@@ -198,7 +259,7 @@ class LasvTreeModel(QAbstractItemModel):
                 crate_non_files_analyses = 0
                 crate_cost_total = 0.0
                 crate_cost_has_value = False
-                releases = crate_data.get('releases', {})
+                release_map = crate_data.get('releases', {})
 
                 # Add crate metadata as info
                 info_parts = []
@@ -216,17 +277,14 @@ class LasvTreeModel(QAbstractItemModel):
                 has_content = False
 
                 # Add releases
-                for release_version, release_data in sorted(releases.items()):
-                    # Check if release has LLM analysis (diagnosis with non-files analyzers)
-                    has_llm_analysis = False
-                    if release_data.get('diagnosis'):
-                        diagnosis_data = release_data['diagnosis']
-                        if isinstance(diagnosis_data, dict):
-                            for analyzer_name, analyzer_data in diagnosis_data.items():
-                                if analyzer_name not in ["from_version", "files"]:
-                                    if isinstance(analyzer_data, dict):
-                                        has_llm_analysis = True
-                                        break
+                for release_version, release_data in sorted(
+                        release_map.items()):
+                    # Has the release a diagnosis other than 'files'?
+                    diagnosis_data = release_data.get('diagnosis')
+                    has_llm_analysis = isinstance(diagnosis_data, dict) and any(
+                        name not in ("from_version", "files")
+                        and isinstance(value, dict)
+                        for name, value in diagnosis_data.items())
 
                     # Skip release if filter is enabled and no LLM analysis
                     if self.filter_not_analyzed and not has_llm_analysis:
@@ -245,7 +303,8 @@ class LasvTreeModel(QAbstractItemModel):
                     release_non_files_analyses = 0
                     release_from_version = None
                     if release_data.get('diagnosis'):
-                        diag_item = LasvTreeItem(release_data['diagnosis'], release_item)
+                        diag_item = LasvTreeItem(release_data['diagnosis'],
+                                                 release_item)
                         diag_item.item_type = "diagnosis"
                         diag_item.display_name = "Diagnosis"
 
@@ -257,16 +316,21 @@ class LasvTreeModel(QAbstractItemModel):
                         # Add each analyzer (files, model names) under diagnosis
                         diagnosis_data = release_data['diagnosis']
                         if isinstance(diagnosis_data, dict):
-                            release_from_version = diagnosis_data.get("from_version")
-                        if isinstance(diagnosis_data, dict):
-                            for analyzer_name, analyzer_data in sorted(diagnosis_data.items()):
+                            release_from_version = diagnosis_data.get(
+                                "from_version")
+                            analyzers = sorted(diagnosis_data.items())
+                        else:
+                            analyzers = []
+                        if analyzers:
+                            for analyzer_name, analyzer_data in analyzers:
                                 if analyzer_name == "from_version":
                                     continue
                                 if isinstance(analyzer_data, dict):
                                     if analyzer_name == "files":
                                         continue
                                     if release_from_version is None:
-                                        release_from_version = analyzer_data.get("from_version")
+                                        release_from_version = \
+                                            analyzer_data.get("from_version")
                                     release_non_files_analyses += 1
                                     verdict = diagnosis_verdict(analyzer_data)
                                     if verdict is not None:
@@ -278,109 +342,46 @@ class LasvTreeModel(QAbstractItemModel):
                                     if isinstance(cost_val, (int, float)):
                                         crate_cost_total += float(cost_val)
                                         crate_cost_has_value = True
-                                    # Check if filter is enabled and analyzer has no changes
+                                    # Filter analyzers without changes
                                     changes = analyzer_data.get('changes', [])
-                                    has_changes = isinstance(changes, list) and len(changes) > 0
-
-                                    if self.filter_no_changes and not has_changes:
+                                    has_changes = isinstance(
+                                        changes, list) and len(changes) > 0
+                                    if self.filter_no_changes and \
+                                            not has_changes:
                                         continue  # Skip this analyzer
 
-                                    analyzer_item = LasvTreeItem(analyzer_data, diag_item)
-                                    analyzer_item.item_type = "analyzer"
-                                    analyzer_item.display_name = analyzer_name
-                                    if 'compliant' in analyzer_data:
-                                        analyzer_item.display_name = (
-                                            f"{analyzer_name} [{analyzer_data['compliant']}]"
-                                        )
-                                    # Add spec counts if available
-                                    specs_analyzed = analyzer_data.get("specs_analyzed")
-                                    specs_skipped = analyzer_data.get("specs_skipped")
-                                    specs_total = analyzer_data.get("specs_total")
-                                    if specs_analyzed is not None and specs_total is not None:
-                                        skipped_text = f"/{specs_skipped}" if specs_skipped is not None else ""
-                                        analyzer_item.display_name += f" ({specs_analyzed}{skipped_text}/{specs_total})"
-                                    diag_item.add_child(analyzer_item)
+                                    self._add_analyzer_item(
+                                        diag_item, analyzer_name,
+                                        analyzer_data)
                                     diag_has_analyzers = True
                                     release_has_changes = True
-
-                                    # Add compliance info
-                                    if 'compliant' in analyzer_data:
-                                        comp_item = LasvTreeItem({'text': analyzer_data['compliant']}, analyzer_item)
-                                        comp_item.item_type = "compliance"
-                                        comp_text = analyzer_data['compliant']
-                                        display = f"Compliance: {comp_text}"
-                                        if comp_text != "strict" and 'noncompliance' in analyzer_data:
-                                            display = f"{display} - {analyzer_data['noncompliance']}"
-                                        comp_item.display_name = display
-                                        analyzer_item.add_child(comp_item)
-
-                                    if 'all_specs' in analyzer_data:
-                                        all_specs_item = LasvTreeItem(
-                                            {'text': analyzer_data['all_specs']},
-                                            analyzer_item,
-                                        )
-                                        all_specs_item.item_type = "all_specs"
-                                        all_specs_item.display_name = (
-                                            f"All specs: {analyzer_data['all_specs']}"
-                                        )
-                                        analyzer_item.add_child(all_specs_item)
-
-                                    # Add noncompliance reason if present
-                                    if 'noncompliance' in analyzer_data:
-                                        noncomp_item = LasvTreeItem({'text': analyzer_data['noncompliance']}, analyzer_item)
-                                        noncomp_item.item_type = "noncompliance"
-                                        noncomp_item.display_name = "Noncompliance Reason"
-                                        analyzer_item.add_child(noncomp_item)
-
-                                    # Add changes
-                                    if 'changes' in analyzer_data:
-                                        changes_item = LasvTreeItem({'text': analyzer_data['changes']}, analyzer_item)
-                                        changes_item.item_type = "changes"
-                                        changes_count = len(analyzer_data['changes']) if isinstance(analyzer_data['changes'], list) else 0
-                                        changes_item.display_name = f"Changes ({changes_count})"
-                                        analyzer_item.add_child(changes_item)
-
-                                        # Add individual changes as children
-                                        if isinstance(analyzer_data['changes'], list):
-                                            for change in analyzer_data['changes']:
-                                                if isinstance(change, dict):
-                                                    severity = change.get('severity', 'UNKNOWN')
-                                                    description = change.get('description', 'No description')
-                                                    line = change.get('line', 0)
-                                                    col = change.get('col', 0)
-
-                                                    change_child_item = LasvTreeItem(change, changes_item)
-                                                    change_child_item.item_type = "change_item"
-                                                    change_child_item.display_name = f"{severity} ({line}, {col}): {description}"
-                                                    changes_item.add_child(change_child_item)
 
                         verdict = None
                         if diagnosis_count == 1:
                             verdict = diagnosis_values[0]
-                        elif diagnosis_count >= 2 and len(set(diagnosis_values)) == 1:
+                        elif diagnosis_count >= 2 and \
+                                len(set(diagnosis_values)) == 1:
                             verdict = diagnosis_values[0]
                         if verdict:
                             diag_item.display_name += f" [{verdict}]"
                             diag_item.data["diagnosis_verdict"] = verdict
 
-                        # Only add diagnosis if it has analyzers (when filter is enabled)
+                        # With the filter on, only diagnoses with analyzers
                         if diag_has_analyzers or not self.filter_no_changes:
                             release_item.add_child(diag_item)
 
                     if release_from_version:
-                        release_item.display_name += f" [from {release_from_version}]"
+                        release_item.display_name += \
+                            f" [from {release_from_version}]"
                     if release_non_files_analyses:
-                        release_item.display_name += f" ({release_non_files_analyses})"
+                        release_item.display_name += \
+                            f" ({release_non_files_analyses})"
                     if release_data.get('summary'):
-                        summary_item = LasvTreeItem({'text': release_data['summary']}, release_item)
-                        summary_item.item_type = "summary"
-                        summary_item.display_name = "Summary"
-                        release_item.add_child(summary_item)
+                        self._leaf({'text': release_data['summary']},
+                                   release_item, "summary", "Summary")
                     if release_data.get('changes'):
-                        changes_item = LasvTreeItem({'text': release_data['changes']}, release_item)
-                        changes_item.item_type = "changes"
-                        changes_item.display_name = "Changes"
-                        release_item.add_child(changes_item)
+                        self._leaf({'text': release_data['changes']},
+                                   release_item, "changes", "Changes")
 
                     # Add pairs
                     pairs = release_data.get('pairs', {})
@@ -431,9 +432,10 @@ class LasvTreeModel(QAbstractItemModel):
                             pair_item.add_child(changes_item)
 
                     # Only add release if it has content or filter is disabled
-                    if release_has_changes or release_item.child_count() > 0 or not self.filter_no_changes:
+                    if (release_has_changes or release_item.child_count() > 0
+                            or not self.filter_no_changes):
                         crate_item.add_child(release_item)
-                        has_content = True  # Crate has at least one release with content
+                        has_content = True  # A release with content
 
                 # Only add crate if it has content or filter is disabled
                 verdict = None
@@ -452,7 +454,7 @@ class LasvTreeModel(QAbstractItemModel):
 
         except FileNotFoundError:
             print(f"Warning: {self.yaml_path} not found")
-        except Exception as e:
+        except (OSError, yaml.YAMLError) as e:
             print(f"Error loading data: {e}")
 
         self.endResetModel()
@@ -472,7 +474,8 @@ class LasvTreeModel(QAbstractItemModel):
         self.filter_not_analyzed = enabled
         self.load_data()  # Reload data with new filter setting
 
-    def index(self, row: int, column: int, parent: QModelIndex = QModelIndex()) -> QModelIndex:
+    def index(self, row: int, column: int,
+              parent: QModelIndex = QModelIndex()) -> QModelIndex:
         """Create index for item at row, column under parent."""
         if not self.hasIndex(row, column, parent):
             return QModelIndex()
@@ -500,7 +503,8 @@ class LasvTreeModel(QAbstractItemModel):
 
         return self.createIndex(parent_item.row(), 0, parent_item)
 
-    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
+    def rowCount(  # pylint: disable=invalid-name  # Qt API
+            self, parent: QModelIndex = QModelIndex()) -> int:
         """Return number of rows under parent."""
         if parent.column() > 0:
             return 0
@@ -512,11 +516,13 @@ class LasvTreeModel(QAbstractItemModel):
 
         return parent_item.child_count()
 
-    def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
+    def columnCount(  # pylint: disable=invalid-name  # Qt API
+            self, _parent: QModelIndex = QModelIndex()) -> int:
         """Return number of columns."""
         return 1
 
-    def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+    def data(self, index: QModelIndex,
+             role: int = Qt.ItemDataRole.DisplayRole) -> Any:
         """Return data for given index and role."""
         if not index.isValid():
             return None
@@ -525,52 +531,57 @@ class LasvTreeModel(QAbstractItemModel):
 
         if role == Qt.ItemDataRole.DisplayRole:
             return item.display_name
-        elif role == Qt.ItemDataRole.ForegroundRole:
-            # Color coding based on item type
-            if item.item_type == "crate":
-                if item.data.get('binary') or item.data.get('external'):
-                    return QColor(150, 150, 150)  # Gray for binary/external
-            elif item.item_type == "pair":
-                if item.data.get('diagnosis'):
-                    return QColor(0, 150, 0)  # Green for analyzed
-                else:
-                    return QColor(200, 100, 0)  # Orange for pending
-            elif item.item_type in ["diagnosis", "summary", "changes"]:
-                if item.item_type == "diagnosis":
-                    status = item.data.get("compliance_status")
-                    if status == "agreed":
-                        return QColor(0, 120, 0)  # Dark green
-                    if status == "conflict":
-                        return QColor(200, 0, 0)  # Red
-                return QColor(0, 120, 200)  # Blue-ish for analysis nodes
-            elif item.item_type == "analyzer":
-                return QColor(100, 100, 200)  # Purple-ish for analyzers
-            elif item.item_type == "compliance":
-                # Color based on compliance value
-                compliant = item.data.get('text', '')
-                if compliant == "strict":
-                    return QColor(0, 180, 0)  # Green for strict compliance
-                elif compliant == "lax":
-                    return QColor(200, 150, 0)  # Yellow-ish for lax
-                elif compliant in ("incomplete", "n/a"):
-                    return QColor(128, 128, 128)  # Gray: no verdict
-                else:  # "no"
-                    return QColor(200, 0, 0)  # Red for non-compliant
-            elif item.item_type == "noncompliance":
-                return QColor(200, 0, 0)  # Red for noncompliance reason
-            elif item.item_type == "change_item":
-                # Color based on severity
-                severity = item.data.get('severity', '')
-                if severity == "MAJOR":
-                    return QColor(200, 0, 0)  # Red for MAJOR changes
-                elif severity == "minor":
-                    return QColor(0, 150, 0)  # Green for minor changes
-
+        if role == Qt.ItemDataRole.ForegroundRole:
+            return self._foreground(item)
         return None
 
-    def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+    @staticmethod
+    def _foreground(item: 'LasvTreeItem') -> QColor | None:
+        """Text colour of an item, by type and content."""
+        kind = item.item_type
+        if kind == "crate":
+            if item.data.get('binary') or item.data.get('external'):
+                return QColor(150, 150, 150)  # Gray for binary/external
+            return None
+        if kind == "pair":
+            if item.data.get('diagnosis'):
+                return QColor(0, 150, 0)  # Green for analyzed
+            return QColor(200, 100, 0)  # Orange for pending
+        if kind in ("diagnosis", "summary", "changes"):
+            if kind == "diagnosis":
+                status = item.data.get("compliance_status")
+                if status == "agreed":
+                    return QColor(0, 120, 0)  # Dark green
+                if status == "conflict":
+                    return QColor(200, 0, 0)  # Red
+            return QColor(0, 120, 200)  # Blue-ish for analysis nodes
+        if kind == "analyzer":
+            return QColor(100, 100, 200)  # Purple-ish for analyzers
+        if kind == "compliance":
+            compliant = item.data.get('text', '')
+            if compliant == "strict":
+                return QColor(0, 180, 0)  # Green for strict compliance
+            if compliant == "lax":
+                return QColor(200, 150, 0)  # Yellow-ish for lax
+            if compliant in ("incomplete", "n/a"):
+                return QColor(128, 128, 128)  # Gray: no verdict
+            return QColor(200, 0, 0)  # Red for non-compliant
+        if kind == "noncompliance":
+            return QColor(200, 0, 0)  # Red for noncompliance reason
+        if kind == "change_item":
+            severity = item.data.get('severity', '')
+            if severity == "MAJOR":
+                return QColor(200, 0, 0)  # Red for MAJOR changes
+            if severity == "minor":
+                return QColor(0, 150, 0)  # Green for minor changes
+        return None
+
+    def headerData(  # pylint: disable=invalid-name  # Qt API
+            self, _section: int, orientation: Qt.Orientation,
+            role: int = Qt.ItemDataRole.DisplayRole) -> Any:
         """Return header data."""
-        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
+        if orientation == Qt.Orientation.Horizontal and \
+                role == Qt.ItemDataRole.DisplayRole:
             total_cost = self._total_llm_cost()
             if total_cost is None:
                 return "LASV Analysis Tree"
@@ -585,10 +596,10 @@ class LasvTreeModel(QAbstractItemModel):
         for crate_item in crates:
             if not isinstance(crate_item.data, dict):
                 continue
-            releases = crate_item.data.get("releases", {})
+            release_map = crate_item.data.get("releases", {})
             if not isinstance(releases, dict):
                 continue
-            for release_data in releases.values():
+            for release_data in release_map.values():
                 diagnosis = release_data.get("diagnosis", {})
                 if not isinstance(diagnosis, dict):
                     continue
@@ -628,7 +639,8 @@ class DetailPanel(QTextEdit):
 
         def _accumulate_llm_usage(val) -> tuple[int, int, float | None]:
             """
-            Recursively sum llm spec/system chars and llm_cost in a nested structure.
+            Recursively sum LLM spec/system chars and costs in a nested
+            structure.
             """
             total_spec_chars = 0
             total_system_chars = 0
@@ -645,7 +657,8 @@ class DetailPanel(QTextEdit):
                     total_cost += float(cost_val)
                     has_cost = True
                 for child in val.values():
-                    child_spec, child_system, child_cost = _accumulate_llm_usage(child)
+                    child_spec, child_system, child_cost = \
+                        _accumulate_llm_usage(child)
                     total_spec_chars += child_spec
                     total_system_chars += child_system
                     if child_cost is not None:
@@ -653,14 +666,16 @@ class DetailPanel(QTextEdit):
                         has_cost = True
             elif isinstance(val, list):
                 for child in val:
-                    child_spec, child_system, child_cost = _accumulate_llm_usage(child)
+                    child_spec, child_system, child_cost = \
+                        _accumulate_llm_usage(child)
                     total_spec_chars += child_spec
                     total_system_chars += child_system
                     if child_cost is not None:
                         total_cost += child_cost
                         has_cost = True
 
-            return total_spec_chars, total_system_chars, (total_cost if has_cost else None)
+            return (total_spec_chars, total_system_chars,
+                    total_cost if has_cost else None)
 
         content = []
         content.append(f"Type: {item.item_type.upper()}")
@@ -686,17 +701,18 @@ class DetailPanel(QTextEdit):
             # Try to read and display the file with line numbers
             if filename and Path(filename).exists():
                 try:
-                    with open(filename, 'r', encoding='utf-8') as f:
-                        file_lines = f.readlines()
+                    file_lines = read_spec(filename).splitlines(
+                        keepends=True)
 
-                    content.append(f"\nFile content ({len(file_lines)} lines):\n")
+                    content.append(
+                        f"\nFile content ({len(file_lines)} lines):\n")
                     for i, file_line in enumerate(file_lines, 1):
                         # Highlight the line where the change is
                         if i == line:
                             content.append(f">>> {i:4d}: {file_line.rstrip()}")
                         else:
                             content.append(f"    {i:4d}: {file_line.rstrip()}")
-                except Exception as e:
+                except OSError as e:
                     content.append(f"\nError reading file: {e}")
             elif filename:
                 content.append(f"\nFile not found: {filename}")
@@ -708,7 +724,8 @@ class DetailPanel(QTextEdit):
                 for i, change in enumerate(changes, 1):
                     if isinstance(change, dict):
                         severity = change.get('severity', 'UNKNOWN')
-                        description = change.get('description', 'No description')
+                        description = change.get('description',
+                                                 'No description')
                         line = change.get('line', 0)
                         col = change.get('col', 0)
                         filename = change.get('filename', '')
@@ -717,27 +734,30 @@ class DetailPanel(QTextEdit):
                         if filename:
                             content.append(f"    File: {filename}")
                         if line > 0 or col > 0:
-                            content.append(f"    Location: line {line}, col {col}")
+                            content.append(
+                                f"    Location: line {line}, col {col}")
                         content.append(f"    {description}")
                         content.append("")  # Empty line for spacing
             else:
                 content.append(_str(changes))
-        elif item.item_type in ["diagnosis", "summary", "compliance", "noncompliance"]:
+        elif item.item_type in ["diagnosis", "summary", "compliance",
+                                "noncompliance"]:
             # Display the text content (stringify nested structures)
             text = item.data.get('text', '')
             content.append(_str(text))
         elif item.item_type == "analyzer":
             # Display analyzer (model) information
             content.append(f"Analyzer: {item.display_name}")
-            content.append(f"\nAnalyzer Data:")
+            content.append("\nAnalyzer Data:")
             for key, value in item.data.items():
                 if key not in ['changes']:
                     content.append(f"{key}: {_str(value)}")
             if 'changes' in item.data:
-                content.append(f"\nNumber of changes: {len(item.data.get('changes', []))}")
+                count = len(item.data.get('changes', []))
+                content.append(f"\nNumber of changes: {count}")
         elif item.item_type == "pair":
             # Display pair information
-            content.append(f"Pair Data:")
+            content.append("Pair Data:")
             for key, value in item.data.items():
                 if key in ['diagnosis', 'summary', 'changes']:
                     content.append(f"\n{key.upper()}:")
@@ -745,20 +765,23 @@ class DetailPanel(QTextEdit):
                 else:
                     content.append(f"{key}: {_str(value)}")
         elif item.item_type == "release":
-            content.append(f"Release Data:")
+            content.append("Release Data:")
             for key, value in item.data.items():
                 if key != 'pairs':
                     content.append(f"{key}: {_str(value)}")
-            content.append(f"\nNumber of pairs: {len(item.data.get('pairs', {}))}")
+            count = len(item.data.get('pairs', {}))
+            content.append(f"\nNumber of pairs: {count}")
         elif item.item_type == "crate":
-            content.append(f"Crate Information:")
+            content.append("Crate Information:")
             for key, value in item.data.items():
                 if key != 'releases':
                     content.append(f"{key}: {_str(value)}")
-            content.append(f"\nNumber of releases: {len(item.data.get('releases', {}))}")
+            count = len(item.data.get('releases', {}))
+            content.append(f"\nNumber of releases: {count}")
 
         if item.item_type in ["crate", "release", "diagnosis", "analyzer"]:
-            llm_spec_chars, llm_system_chars, llm_cost = _accumulate_llm_usage(item.data)
+            llm_spec_chars, llm_system_chars, llm_cost = \
+                _accumulate_llm_usage(item.data)
             total_chars = llm_spec_chars + llm_system_chars
             if total_chars > 0:
                 useful_pct = 100.0 * (llm_spec_chars / total_chars)
@@ -789,7 +812,7 @@ class DetailPanel(QTextEdit):
         col = item.data.get('col', 0)
 
         content = []
-        content.append(f"Type: DIFF")
+        content.append("Type: DIFF")
         content.append(f"Severity: {severity}")
         content.append(f"Description: {description}")
         if line > 0 or col > 0:
@@ -808,11 +831,11 @@ class DetailPanel(QTextEdit):
             content.append("\n[New file content:]")
             if Path(filename).exists():
                 try:
-                    with open(filename, 'r', encoding='utf-8') as f:
-                        file_lines = f.readlines()
+                    file_lines = read_spec(filename).splitlines(
+                        keepends=True)
                     for i, file_line in enumerate(file_lines, 1):
                         content.append(f"+ {i:4d}: {file_line.rstrip()}")
-                except Exception as e:
+                except OSError as e:
                     content.append(f"\nError reading new file: {e}")
             else:
                 content.append(f"\nFile not found: {filename}")
@@ -825,11 +848,11 @@ class DetailPanel(QTextEdit):
             content.append("\n[Old file content:]")
             if Path(old_filename).exists():
                 try:
-                    with open(old_filename, 'r', encoding='utf-8') as f:
-                        file_lines = f.readlines()
+                    file_lines = read_spec(old_filename).splitlines(
+                        keepends=True)
                     for i, file_line in enumerate(file_lines, 1):
                         content.append(f"- {i:4d}: {file_line.rstrip()}")
-                except Exception as e:
+                except OSError as e:
                     content.append(f"\nError reading old file: {e}")
             else:
                 content.append(f"\nFile not found: {old_filename}")
@@ -852,10 +875,8 @@ class DetailPanel(QTextEdit):
             return
 
         try:
-            with open(old_filename, 'r', encoding='utf-8') as f:
-                old_lines = f.readlines()
-            with open(filename, 'r', encoding='utf-8') as f:
-                new_lines = f.readlines()
+            old_lines = read_spec(old_filename).splitlines(keepends=True)
+            new_lines = read_spec(filename).splitlines(keepends=True)
 
             # Generate unified diff
             diff = difflib.unified_diff(
@@ -872,7 +893,7 @@ class DetailPanel(QTextEdit):
             for diff_line in diff_lines[2:]:  # Skip --- and +++ lines
                 content.append(diff_line.rstrip())
 
-        except Exception as e:
+        except OSError as e:
             content.append(f"\nError generating diff: {e}")
 
         self.setPlainText("\n".join(content))
@@ -914,22 +935,27 @@ class MainWindow(QMainWindow):
         # Add filter checkbox
         self.filter_checkbox = QCheckBox("Hide empty crates")
         self.filter_checkbox.setChecked(True)  # Enabled by default
-        self.filter_checkbox.setToolTip("Hide crates that have no releases or pairs")
+        self.filter_checkbox.setToolTip(
+            "Hide crates that have no releases or pairs")
         self.filter_checkbox.stateChanged.connect(self.toggle_filter)
         button_layout.addWidget(self.filter_checkbox)
 
         # Add filter for no changes checkbox
         self.filter_no_changes_checkbox = QCheckBox("Hide empty diagnosis")
         self.filter_no_changes_checkbox.setChecked(True)  # Enabled by default
-        self.filter_no_changes_checkbox.setToolTip("Hide diagnosis/analyzers that have no changes")
-        self.filter_no_changes_checkbox.stateChanged.connect(self.toggle_no_changes_filter)
+        self.filter_no_changes_checkbox.setToolTip(
+            "Hide diagnosis/analyzers that have no changes")
+        self.filter_no_changes_checkbox.stateChanged.connect(
+            self.toggle_no_changes_filter)
         button_layout.addWidget(self.filter_no_changes_checkbox)
 
         # Add filter for not analyzed checkbox
         self.filter_not_analyzed_checkbox = QCheckBox("Hide not analyzed")
-        self.filter_not_analyzed_checkbox.setChecked(False)  # Disabled by default
-        self.filter_not_analyzed_checkbox.setToolTip("Hide releases without LLM analysis")
-        self.filter_not_analyzed_checkbox.stateChanged.connect(self.toggle_not_analyzed_filter)
+        self.filter_not_analyzed_checkbox.setChecked(False)  # Off by default
+        self.filter_not_analyzed_checkbox.setToolTip(
+            "Hide releases without LLM analysis")
+        self.filter_not_analyzed_checkbox.stateChanged.connect(
+            self.toggle_not_analyzed_filter)
         button_layout.addWidget(self.filter_not_analyzed_checkbox)
 
         # Add separator
@@ -981,8 +1007,10 @@ class MainWindow(QMainWindow):
         self.tree_view.setItemDelegate(TreeItemDelegate(self.tree_view))
         self.tree_view.setHeaderHidden(False)
         self.tree_view.clicked.connect(self.on_item_clicked)
-        self.tree_view.selectionModel().currentChanged.connect(self.on_selection_changed)
-        self.tree_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree_view.selectionModel().currentChanged.connect(
+            self.on_selection_changed)
+        self.tree_view.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree_view.customContextMenuRequested.connect(self.on_context_menu)
         splitter.addWidget(self.tree_view)
 
@@ -998,7 +1026,8 @@ class MainWindow(QMainWindow):
         # Status bar
         self.statusBar().showMessage("Ready")
 
-    def load_model_sections(self, path: str = "models.md") -> list[tuple[str, list[str]]]:
+    def load_model_sections(self, path: str = "models.md"
+                            ) -> list[tuple[str, list[str]]]:
         """Load model names grouped by section from models.md."""
         sections: list[tuple[str, list[str]]] = []
         current_section = "Models"
@@ -1029,7 +1058,8 @@ class MainWindow(QMainWindow):
         """Capture expanded nodes and current selection."""
         expanded_paths = set()
 
-        def walk(item: LasvTreeItem, parent_index: QModelIndex, path_prefix: list[str]):
+        def walk(item: LasvTreeItem, parent_index: QModelIndex,
+                 path_prefix: list[str]):
             for row, child in enumerate(item.children):
                 index = self.model.index(row, 0, parent_index)
                 path = path_prefix + [f"{child.item_type}:{child.display_name}"]
@@ -1095,7 +1125,8 @@ class MainWindow(QMainWindow):
         scroll_pos = state.get("scroll")
         path_to_index: dict[tuple[str, ...], QModelIndex] = {}
 
-        def walk(item: LasvTreeItem, parent_index: QModelIndex, path_prefix: list[str]):
+        def walk(item: LasvTreeItem, parent_index: QModelIndex,
+                 path_prefix: list[str]):
             for row, child in enumerate(item.children):
                 index = self.model.index(row, 0, parent_index)
                 path = path_prefix + [f"{child.item_type}:{child.display_name}"]
@@ -1137,7 +1168,8 @@ class MainWindow(QMainWindow):
             if item.item_type in ["crate", "release"]:
                 self.expand_except_changes(index)
 
-    def on_selection_changed(self, current: QModelIndex, previous: QModelIndex):
+    def on_selection_changed(self, current: QModelIndex,
+                             _previous: QModelIndex):
         """Handle selection changes for auto-expansion."""
         if current.isValid():
             item = current.internalPointer()
@@ -1194,15 +1226,13 @@ class MainWindow(QMainWindow):
                     for model_name in models:
                         action = section_menu.addAction(model_name)
                         action.triggered.connect(
-                            partial(self.analyze_release_with_model, item, model_name)
+                            partial(self.analyze_release_with_model, item,
+                                    model_name)
                         )
             menu.exec(self.tree_view.viewport().mapToGlobal(position))
 
     def show_diff_for_item(self, item: LasvTreeItem):
         """Show diff for a change item."""
-        filename = item.data.get('filename', '')
-        old_filename = item.data.get('old_filename', '')
-
         # Use the DetailPanel's display_diff method
         self.detail_panel.display_diff(item)
         self.statusBar().showMessage(f"Showing diff for: {item.display_name}")
@@ -1212,27 +1242,32 @@ class MainWindow(QMainWindow):
         # Get the parent diagnosis item to find the release
         diagnosis_item = item.parent
         if not diagnosis_item or diagnosis_item.item_type != "diagnosis":
-            QMessageBox.warning(self, "Delete Analysis", "Unable to find diagnosis parent.")
+            QMessageBox.warning(self, "Delete Analysis",
+                                "Unable to find diagnosis parent.")
             return
 
         release_item = diagnosis_item.parent
         if not release_item or release_item.item_type != "release":
-            QMessageBox.warning(self, "Delete Analysis", "Unable to find release parent.")
+            QMessageBox.warning(self, "Delete Analysis",
+                                "Unable to find release parent.")
             return
 
         crate = release_item.crate_name
         version = release_item.release_version
-        analyzer_name = item.display_name.split(" [")[0]  # Remove any status suffix
+        # Remove any status suffix
+        analyzer_name = item.display_name.split(" [")[0]
 
         if not crate or not version:
-            QMessageBox.warning(self, "Delete Analysis", "Missing crate or release information.")
+            QMessageBox.warning(self, "Delete Analysis",
+                                "Missing crate or release information.")
             return
 
         # Confirm deletion
         reply = QMessageBox.question(
             self,
             "Delete Analysis",
-            f"Are you sure you want to delete the analysis '{analyzer_name}' for {crate} {version}?",
+            "Are you sure you want to delete the analysis "
+            f"'{analyzer_name}' for {crate} {version}?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
         )
@@ -1240,50 +1275,39 @@ class MainWindow(QMainWindow):
         if reply != QMessageBox.StandardButton.Yes:
             return
 
+        context = LasvContext(filename=self.model.yaml_path)
         try:
-            # Load the YAML file
-            with open(self.model.yaml_path, 'r') as f:
-                data = yaml.safe_load(f)
-
-            # Navigate to the analyzer entry
-            if (data and 'crates' in data and crate in data['crates'] and
-                'releases' in data['crates'][crate] and version in data['crates'][crate]['releases'] and
-                'diagnosis' in data['crates'][crate]['releases'][version] and
-                analyzer_name in data['crates'][crate]['releases'][version]['diagnosis']):
-
-                # Delete the analyzer
-                del data['crates'][crate]['releases'][version]['diagnosis'][analyzer_name]
-
-                # If diagnosis is now empty (except for from_version), remove it
-                diagnosis = data['crates'][crate]['releases'][version]['diagnosis']
-                if len(diagnosis) <= 1 and 'from_version' in diagnosis:
-                    del data['crates'][crate]['releases'][version]['diagnosis']
-
-                # Write back to YAML file
-                with open(self.model.yaml_path, 'w') as f:
-                    yaml.dump(data, f, default_flow_style=False, sort_keys=False)
-
-                self.refresh_data()
-                self.statusBar().showMessage(f"Deleted analysis: {analyzer_name} for {crate} {version}")
-            else:
+            context.lock()
+        except ContextLocked as e:
+            QMessageBox.warning(self, "Delete Analysis", str(e))
+            return
+        try:
+            context.load()
+            if context.get_diagnosis(crate, version, analyzer_name) is None:
                 QMessageBox.warning(
-                    self,
-                    "Delete Analysis",
-                    f"Analysis '{analyzer_name}' not found in {crate} {version}."
-                )
-        except Exception as e:
-            QMessageBox.critical(
-                self,
-                "Delete Analysis",
-                f"Error deleting analysis: {str(e)}"
-            )
+                    self, "Delete Analysis",
+                    f"Analysis '{analyzer_name}' not found in {crate} "
+                    f"{version}.")
+                return
+            context.remove_diagnosis(crate, version, analyzer_name)
+            release = context.data['crates'][crate]['releases'][version]
+            # A diagnosis left with only from_version is removed
+            if set(release.get('diagnosis', {})) <= {'from_version'}:
+                release.pop('diagnosis', None)
+            context.save()
+        finally:
+            context.unlock()
+        self.refresh_data()
+        self.statusBar().showMessage(
+            f"Deleted analysis: {analyzer_name} for {crate} {version}")
 
     def analyze_release_with_model(self, item: LasvTreeItem, model_name: str):
         """Run model-only analysis for a single release."""
         crate = item.crate_name
         version = item.release_version
         if not crate or not version:
-            QMessageBox.warning(self, "Analyze with model", "Missing crate or release.")
+            QMessageBox.warning(self, "Analyze with model",
+                                "Missing crate or release.")
             return
 
         self.statusBar().showMessage(
@@ -1345,7 +1369,7 @@ class MainWindow(QMainWindow):
         QApplication.quit()
         QProcess.startDetached(sys.executable, sys.argv)
 
-    def closeEvent(self, event):
+    def closeEvent(self, event):  # pylint: disable=invalid-name  # Qt API
         """Persist view state on close."""
         self.save_view_state()
         super().closeEvent(event)
@@ -1402,7 +1426,8 @@ def main():
         msg = QMessageBox()
         msg.setIcon(QMessageBox.Icon.Warning)
         msg.setText("lasv.yaml not found in current directory")
-        msg.setInformativeText("Please run this from the directory containing lasv.yaml")
+        msg.setInformativeText(
+            "Please run this from the directory containing lasv.yaml")
         msg.setWindowTitle("File Not Found")
         msg.exec()
         return 1

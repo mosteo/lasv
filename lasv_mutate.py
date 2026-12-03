@@ -78,7 +78,8 @@ def candidate_specs(min_bytes: int, max_bytes: int
 
 def main() -> None:
     """Generate the benchmark."""
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n\n", maxsplit=1)[0])
     parser.add_argument("--out", required=True, help="Output folder.")
     parser.add_argument("--per-operator", type=int, default=12)
     parser.add_argument("--seed", type=int, default=2027)

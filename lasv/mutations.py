@@ -135,7 +135,7 @@ def remove_subprogram(t: _Text, item: object,
 
 
 def add_subprogram(t: _Text, item: object,
-                   rng: random.Random) -> Mutation | None:
+                   _rng: random.Random) -> Mutation | None:
     """Add a visible procedure: minor."""
     decls = list(_public(item).f_decls)
     if not decls:
@@ -292,7 +292,7 @@ def mark_obsolescent(t: _Text, item: object,
 
 
 def private_part_only(t: _Text, item: object,
-                      rng: random.Random) -> Mutation | None:
+                      _rng: random.Random) -> Mutation | None:
     """Add an object to the private part: no API change."""
     priv = _private_part(item)
     if priv is None:
@@ -305,7 +305,7 @@ def private_part_only(t: _Text, item: object,
 
 
 def generic_formal_required(t: _Text, item: object,
-                            rng: random.Random) -> Mutation | None:
+                            _rng: random.Random) -> Mutation | None:
     """Add a generic formal without default: MAJOR."""
     if type(item).__name__ != "GenericPackageDecl":
         return None
