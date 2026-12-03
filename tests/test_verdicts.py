@@ -1,7 +1,7 @@
 """Bump detection, verdicts and the release-level comparison."""
 # pylint: disable=missing-function-docstring
 import semver
-from conftest import write
+from conftest import release, write
 
 from lasv import releases, specs
 from lasv.context import (
@@ -66,24 +66,14 @@ def test_save_is_atomic_and_keeps_backup(context, tmp_path):
     assert not (tmp_path / "lasv.yaml.tmp").exists()
 
 
-def _release(tmp_path, version: str, units: dict[str, str]) -> str:
-    rel = tmp_path / "releases" / "c" / f"c_{version}_abc"
-    write(rel / "alire.toml", f'name = "c"\nversion = "{version}"\n')
-    write(rel / "c.gpr", 'project C is for Source_Dirs use ("src");\n'
-          'end C;\n')
-    for name, text in units.items():
-        write(rel / "src" / name, text)
-    return str(rel)
-
-
 def test_removed_spec_settles_llm_verdict_without_queries(
         tmp_path, context, monkeypatch):
     paths = {
-        "1.0.0": _release(tmp_path, "1.0.0", {
+        "1.0.0": release(tmp_path, "1.0.0", {
             "c.ads": "package C is end C;\n",
             "c-old.ads": "package C.Old is end C.Old;\n",
             "c-x.ads": "package C.X is end C.X;\n"}),
-        "1.1.0": _release(tmp_path, "1.1.0", {
+        "1.1.0": release(tmp_path, "1.1.0", {
             "c.ads": "package C is end C;\n",
             "c-x.ads": "package C.X is Y : Integer; end C.X;\n"}),
     }
@@ -116,9 +106,9 @@ def test_missing_release_gives_error_verdict(tmp_path, context,
 
 def test_cost_guard_stops_before_query(tmp_path, context, monkeypatch):
     paths = {
-        "1.0.0": _release(tmp_path, "1.0.0", {
+        "1.0.0": release(tmp_path, "1.0.0", {
             "c.ads": "package C is end C;\n"}),
-        "1.0.1": _release(tmp_path, "1.0.1", {
+        "1.0.1": release(tmp_path, "1.0.1", {
             "c.ads": "package C is X : Integer; end C;\n"}),
     }
     monkeypatch.setattr(releases, "get_release_path",
@@ -169,10 +159,10 @@ def test_changed_previous_release_forces_redo(context):
 
 def test_detector_analyzer_end_to_end(tmp_path, context, monkeypatch):
     paths = {
-        "1.0.0": _release(tmp_path, "1.0.0", {
+        "1.0.0": release(tmp_path, "1.0.0", {
             "c.ads": "package C is\n   procedure P (X : Integer);\n"
                      "   procedure Q;\nend C;\n"}),
-        "1.1.0": _release(tmp_path, "1.1.0", {
+        "1.1.0": release(tmp_path, "1.1.0", {
             "c.ads": "package C is\n   procedure P (X : in out Integer);"
                      "\nend C;\n"}),
     }
@@ -189,10 +179,10 @@ def test_detector_analyzer_end_to_end(tmp_path, context, monkeypatch):
 
 def test_hybrid_queries_only_the_residue(tmp_path, context, monkeypatch):
     paths = {
-        "1.0.0": _release(tmp_path, "1.0.0", {
+        "1.0.0": release(tmp_path, "1.0.0", {
             "a.ads": "package A is\n   procedure P;\nend A;\n",
             "b.ads": "package B is\n   type T is range 1 .. 9;\nend B;\n"}),
-        "1.1.0": _release(tmp_path, "1.1.0", {
+        "1.1.0": release(tmp_path, "1.1.0", {
             "a.ads": "package A is\n   procedure P;\n   procedure Q;\n"
                      "end A;\n",
             "b.ads": "package B is\n   type T is range 1 .. 5;\nend B;\n"}),
@@ -244,7 +234,7 @@ def test_incomparable_discovery_gives_unmatched(tmp_path, context,
     write(old / "src" / "c.ads", "package C is end C;\n")
     write(old / "extra" / "c-x.ads", "package C.X is end C.X;\n")
     paths = {"1.0.0": str(old),
-             "1.1.0": _release(tmp_path, "1.1.0", {
+             "1.1.0": release(tmp_path, "1.1.0", {
                  "c.ads": "package C is end C;\n"})}
     monkeypatch.setattr(releases, "get_release_path",
                         lambda crate, version: paths[version])
@@ -258,11 +248,11 @@ def test_incomparable_discovery_gives_unmatched(tmp_path, context,
 def test_files_analyzer_is_incomplete_on_unread_changes(
         tmp_path, context, monkeypatch):
     paths = {
-        "1.0.0": _release(tmp_path, "1.0.0", {
+        "1.0.0": release(tmp_path, "1.0.0", {
             "c.ads": "package C is procedure P; end C;\n"}),
-        "1.1.0": _release(tmp_path, "1.1.0", {
+        "1.1.0": release(tmp_path, "1.1.0", {
             "c.ads": "package C is procedure P (X : Integer); end C;\n"}),
-        "1.2.0": _release(tmp_path, "1.2.0", {
+        "1.2.0": release(tmp_path, "1.2.0", {
             "c.ads": "PACKAGE C IS procedure P (X : Integer); END C;\n"}),
     }
     monkeypatch.setattr(releases, "get_release_path",

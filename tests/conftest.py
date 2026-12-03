@@ -25,3 +25,14 @@ def write(path, text: str, encoding: str = "utf-8") -> str:
     with open(path, "w", encoding=encoding) as f:
         f.write(text)
     return str(path)
+
+
+def release(tmp_path, version: str, units: dict[str, str]) -> str:
+    """A release of crate "c" on disk with the given specs under src/."""
+    rel = tmp_path / "releases" / "c" / f"c_{version}_abc"
+    write(rel / "alire.toml", f'name = "c"\nversion = "{version}"\n')
+    write(rel / "c.gpr", 'project C is for Source_Dirs use ("src");\n'
+          'end C;\n')
+    for name, text in units.items():
+        write(rel / "src" / name, text)
+    return str(rel)

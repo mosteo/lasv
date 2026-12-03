@@ -25,6 +25,8 @@ from lasv.discovery import comparable, discover_specs
 from lasv import colors
 
 FILES_ANALYZER = "files"
+# Spec statuses not worth a per-spec record in a diagnosis
+TRIVIAL_STATUSES = (SpecStatus.IDENTICAL, SpecStatus.PRIVATE)
 
 
 def get_release_path(crate: str, version: str) -> str:
@@ -185,17 +187,22 @@ def compare_specs(
             bump_type = None
 
     counts: dict[str, int] = {}
+    records: dict[str, dict] = {}
     has_major = False
     has_minor = False
     pending: list[str] = []
 
-    def account(result: SpecComparisonResult) -> bool:
+    def account(name: str, result: SpecComparisonResult) -> bool:
         """Record a result; True when the verdict is now decided."""
         nonlocal has_major, has_minor
         has_major = has_major or result.has_major
         has_minor = has_minor or result.has_minor
         key = result.status.value
         counts[key] = counts.get(key, 0) + 1
+        if result.status not in TRIVIAL_STATUSES:
+            records[name] = {"status": key,
+                             "old": old.specs.get(name),
+                             "new": new.specs.get(name)}
         return _decided(bump_type, has_major, has_minor)
 
     decided = False
@@ -203,19 +210,19 @@ def compare_specs(
     for name in names:
         p1, p2 = old.specs.get(name), new.specs.get(name)
         if not matched and (p1 is None or p2 is None):
-            account(SpecComparisonResult(False, False,
-                                         SpecStatus.UNMATCHED))
+            account(name, SpecComparisonResult(False, False,
+                                               SpecStatus.UNMATCHED))
             continue
         settled = _file_level_change(context, crate, v2, analyzer, p1, p2)
         if settled is None:
             pending.append(name)
-        elif account(settled):
+        elif account(name, settled):
             decided = True
             break
 
     if not decided:
         for name in pending:
-            if account(specs_module.compare_spec_content(
+            if account(name, specs_module.compare_spec_content(
                     context, crate, v2, analyzer,
                     old.specs[name], new.specs[name])):
                 break
@@ -228,6 +235,9 @@ def compare_specs(
             counts.get(SpecStatus.SENT.value, 0)
             + counts.get(SpecStatus.SUSPECT.value, 0))
         diagnosis["spec_status_counts"] = counts
+        # Per spec (unit name), all but identical or private ones; specs
+        # not reached because the verdict was decided are absent
+        diagnosis["specs"] = records
         diagnosis["specs_too_large"] = counts.get(
             SpecStatus.TOO_LARGE.value, 0)
         diagnosis["specs_suspect"] = counts.get(

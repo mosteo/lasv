@@ -80,12 +80,22 @@ Audit findings (paper/plan/code-audit.md):
 - [x] Mutation benchmark v0: lasv_mutate.py, 12 operators x 12 pairs
       from distinct crates, GNAT syntax-checked (paper/data/benchmark-v0);
       detector: 0 wrong, rules 60/144, abstains on semantic categories
+- [x] Review report: lasv_report.py writes results.xlsx (Pairs,
+      Diagnoses, Specs, Changes; filterable, verdicts colored) and one
+      HTML page per changed spec (side-by-side diff, every analyzer's
+      findings at their lines, abstentions, raw replies); diagnoses now
+      keep a per-spec record (status, paths) for all but identical and
+      private specs. Replaces the viewer for study work
+- [ ] Blind labelling workbook for the human sample: random ids, diff
+      pages without findings (render_page without findings), dropdowns
+      from the codebook; import back and build the disagreement sheet
 - [ ] Human-labelled sample (~60 diffs, codebook) and LLM pilot on v0
 - [ ] Size limit per model context instead of the fixed 64 KB skip
       (119 changed specs skipped today; cost principle, roadmap)
 - [ ] Vetting run (roadmap Step 6): pick 6-8 covering pairs, all
       analyzers with --all-specs, author's checklist; then tag study-v1
-- [ ] Codebook: decide how to label an added defaulted parameter
+- [x] Codebook: decided in paper/plan/codebook.md; was: how to label
+      an added defaulted parameter
       (compatible for calls, breaks renamings and access-to-subprogram,
       overriding primitives, generic actuals) (C3); with clauses and
       child units (C4); additions vs use-clause hiding (C5)

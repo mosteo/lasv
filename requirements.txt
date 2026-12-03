@@ -2,6 +2,7 @@
 
 colorama
 libadalang  # --detector only (pip install --pre while 27.x is rc)
+openpyxl  # lasv_report.py
 PyQt6
 pytest
 pyyaml
