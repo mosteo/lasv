@@ -107,10 +107,11 @@ Audit findings (paper/plan/code-audit.md):
       1.0) but list different changes in 5 of 18 diagnosis pairs (e.g.
       one adabots 1.6.0 repetition missed the MAJOR rename): --agreement
       should also report spec- and change-level agreement (RQ3)
-- [ ] Vetting r1 finding: gpt-oss-120b (via its ZDR provider) twice
-      returned JSON missing only the final "}" with finish_reason stop
-      (aflex 1.7.0, hybrid); now "suspect". Decide: keep, or repair
-      missing trailing closers when the reply otherwise parses
+- [x] Replies missing only their closing brackets are completed and
+      accepted (author's decision, 3 Dec 2026): only when the reply ends
+      right after a complete element, no string is open and brackets
+      match; recorded per query ('repaired') and per diagnosis
+      ('replies_repaired'). Vetting r1: 5 of 39 gpt-oss-120b replies
 - [ ] Draw the real sample: needs a --detector pass over the study
       population (free, no model); only after the vetting run passes
 - [x] Hybrid: a detector MAJOR decides the spec, no query (adabots

@@ -1,5 +1,6 @@
 """Reading, normalization and content comparison of specs."""
 # pylint: disable=missing-function-docstring
+import pytest
 from conftest import write
 
 from lasv import specs
@@ -151,9 +152,9 @@ def test_parse_json_reply_validates():
     good = ('{"changes": [{"severity": "MAJOR", "line": 3, "col": 4, '
             '"entity": "Push", "category": "parameter_mode", '
             '"description": "X now in out"}]}')
-    assert specs.parse_json_reply(good)[0][:3] == ("MAJOR", 3, 4)
+    assert specs.parse_json_reply(good)[0][0][:3] == ("MAJOR", 3, 4)
     assert specs.parse_json_reply("```json\n" + good + "\n```")
-    assert not specs.parse_json_reply('{"changes": []}')
+    assert specs.parse_json_reply('{"changes": []}') == ([], False)
     for bad in ("MAJOR (1, 2): x", '{"changes": [{"severity": "major", '
                 '"line": 1, "col": 1, "category": "other"}]}',
                 '{"changes": [{"severity": "MAJOR", "line": 1, "col": 1, '
@@ -246,3 +247,38 @@ def test_provider_context_rejection_is_too_large(tmp_path, context,
     assert specs.llm.CONTEXT_ERROR.search(
         "This endpoint's maximum context length is 131072 tokens")
     assert not specs.llm.CONTEXT_ERROR.search("Invalid API key")
+
+
+def test_reply_missing_only_closing_brackets_is_repaired():
+    item = ('{"severity": "MAJOR", "line": 36, "col": 5, "entity": "E", '
+            '"category": "type_definition", "description": "x [y] {z}"}')
+    # Seen live: complete but for the final brace
+    changes, repaired = specs.parse_json_reply(
+        '{"changes": [ ' + item + ' ]\n')
+    assert repaired and changes[0][4] == "E"
+    assert specs.parse_json_reply('{"changes": [' + item)[1]
+    # Cut inside an item, a string or after a comma: not repaired
+    for bad in ('{"changes": [' + item[:-1],
+                '{"changes": [' + item[:40],
+                '{"changes": [' + item + ',',
+                '{"changes": [' + item + '}]'):
+        with pytest.raises(specs.ReplyError):
+            specs.parse_json_reply(bad)
+    assert specs.close_json('{"a": 1}') is None
+
+
+def test_repaired_reply_is_recorded(tmp_path, context, monkeypatch):
+    reply = ('{"changes": [{"severity": "minor", "line": 1, "col": 1, '
+             '"entity": "X", "category": "declaration_added", '
+             '"description": "X added"}]')
+    monkeypatch.setattr(specs.llm, "query_model", lambda *a: (
+        reply, specs.llm.LlmUsage(1, 1, 0.0, finish_reason="stop")))
+    context.model = "some/model"
+    context.prompt_name = "structured"
+    old, new = _pair(tmp_path, "package A is end A;\n",
+                     "package A is X : Integer; end A;\n")
+    context.start_diagnosis("c", "1.1.0", "x")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "x", old, new)
+    diag = context.get_diagnosis("c", "1.1.0", "x")
+    assert result.status == SpecStatus.SENT and result.has_minor
+    assert diag["replies_repaired"] == 1 and diag["queries"][0]["repaired"]

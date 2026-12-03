@@ -172,22 +172,62 @@ class ReplyError(ValueError):
     """A structured reply that does not match the schema."""
 
 
-def parse_json_reply(reply: str) -> list[tuple[str, int, int, str, str,
-                                                 str]]:
+def close_json(text: str) -> str | None:
+    """
+    The text with its missing closing brackets appended, when that is
+    its only defect: it ends right after a complete element (with "]" or
+    "}"), no string is left open and the brackets it closes match. None
+    otherwise, also when nothing is missing.
+    """
+    closers: list[str] = []
+    in_string = escaped = False
+    for c in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c in "[{":
+            closers.append("]" if c == "[" else "}")
+        elif c in "]}":
+            if not closers or closers.pop() != c:
+                return None
+    if in_string or not closers or not text.rstrip().endswith(("]", "}")):
+        return None
+    return text.rstrip() + "".join(reversed(closers))
+
+
+def parse_json_reply(reply: str) -> tuple[list[tuple[str, int, int, str,
+                                                       str, str]], bool]:
     """
     Parse and validate a structured reply into (severity, line, col,
-    description, entity, category) tuples. Raises ReplyError when the
-    reply is not valid JSON or breaks the schema: providers may enforce
-    the schema loosely, so it is checked here again.
+    description, entity, category) tuples, plus whether the reply had
+    to be repaired: some providers end the JSON before its last closing
+    brackets (see close_json), which are then added. Raises ReplyError
+    when the reply is not valid JSON otherwise or breaks the schema:
+    providers may enforce the schema loosely, so it is checked here
+    again.
     """
     text = reply.strip()
     if text.startswith("```"):
         # Tolerate a fenced block around the JSON
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+    repaired = False
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
-        raise ReplyError(f"invalid JSON: {e}") from e
+        closed = close_json(text)
+        if closed is None:
+            raise ReplyError(f"invalid JSON: {e}") from e
+        try:
+            data = json.loads(closed)
+        except json.JSONDecodeError:
+            raise ReplyError(f"invalid JSON: {e}") from e
+        repaired = True
     if not isinstance(data, dict) or not isinstance(data.get("changes"),
                                                     list):
         raise ReplyError("missing 'changes' list")
@@ -208,7 +248,7 @@ def parse_json_reply(reply: str) -> list[tuple[str, int, int, str, str,
         result.append((severity, line, col,
                        str(item.get("description", "")).strip(),
                        str(item.get("entity", "")).strip(), category))
-    return result
+    return result, repaired
 
 
 def number_lines(text: str) -> str:
@@ -438,7 +478,17 @@ def _ask_model(context: LasvContext, crate: str, version: str,
                        for sev, ln, col, desc in parsed]
             break
         try:
-            changes, unparsed = parse_json_reply(response), 0
+            changes, repaired = parse_json_reply(response)
+            unparsed = 0
+            if repaired:
+                print(colors.yellow(f"         Reply for "
+                                    f"{_short_name(path2)} lacked closing "
+                                    "brackets; completed"))
+                diag = context.get_diagnosis(crate, version, analyzer)
+                if diag is not None:
+                    diag['queries'][-1]['repaired'] = True
+                    diag['replies_repaired'] = \
+                        diag.get('replies_repaired', 0) + 1
             break
         except ReplyError as e:
             print(colors.yellow(f"         Invalid structured reply for "
