@@ -18,7 +18,8 @@
       require_parameters, format spelled out in the prompt since some
       providers ignore the schema), local validation, one retry, else
       suspect; contract rules in prompt
-- [ ] Switch config.yaml to prompt: structured for the study
+- [x] config.yaml uses prompt: structured (unimplemented max_cases
+      setting removed)
 - [x] --repetitions N (keys model(prompt)#k) + --agreement summary
       (flips, no-majority, Fleiss kappa)
 - [x] --census: per-pair CSV (spec statuses, discovery method, chars

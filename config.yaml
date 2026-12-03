@@ -1,5 +1,4 @@
 blacklist:
   - dynamo
   - functional
-prompt: "detailed"
-max_cases: 100 # No more than 100 changes of each type processed (UNIMPLEMENTED)
+prompt: "structured"
