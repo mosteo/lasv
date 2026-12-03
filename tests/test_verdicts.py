@@ -308,3 +308,21 @@ def test_files_analyzer_is_incomplete_on_unread_changes(
     # Cosmetic only: it can tell there is no API change
     assert context.get_diagnosis("c", "1.2.0", "files")["compliant"] == \
         "lax"
+
+
+def test_process_pair_diagnoses_exactly_one_pair(tmp_path, context,
+                                                 monkeypatch):
+    use_releases(tmp_path, monkeypatch, AB_OLD, AB_NEW)
+    monkeypatch.setattr(releases, "find_previous_version",
+                        lambda crate, version: {"1.1.0": "1.0.0",
+                                                "1.0.0": "0.9.0"}[version])
+    context.data["crates"]["c"] = {"last_version": "1.1.0"}
+    context.detector = True
+    assert releases.process_pair(context, "c", "1.1")    # fixed to 1.1.0
+    assert set(context.data["crates"]["c"]["releases"]) == {"1.1.0"}
+    assert {k for k in context.data["crates"]["c"]["releases"]["1.1.0"]
+            ["diagnosis"]} == {"from_version", "files", "lal"}
+    # 0.x previous releases are exempt, as in a full run
+    assert not releases.process_pair(context, "c", "1.0.0")
+    context.data["crates"]["c"]["binary"] = True
+    assert not releases.process_pair(context, "c", "1.1.0")

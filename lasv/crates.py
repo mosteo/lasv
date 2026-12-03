@@ -125,9 +125,24 @@ def list_crates(context: 'LasvContext') -> None:
           f"{len(crates_info)}.")
 
 
+def process_pairs(context: "LasvContext", pairs: list[tuple[str, str]],
+                  redo: bool = False) -> None:
+    """Diagnose exactly the given (crate, version) releases."""
+    done = 0
+    for crate, version in pairs:
+        print(f"Processing {colors.crate(crate)}={version}")
+        if crate in context.blacklist:
+            print(f"   Skipping crate in blacklist: {crate}")
+            continue
+        list_crate(context, crate)
+        done += releases.process_pair(context, crate, version, redo)
+    print(f"Diagnosed {done} of {len(pairs)} pair(s).")
+
+
 def process(
     context: "LasvContext", target_crate: str | None = None,
-    list_only: bool = False, find_pairs: bool = False, redo: bool = False
+    list_only: bool = False, find_pairs: bool = False, redo: bool = False,
+    pairs: list[tuple[str, str]] | None = None,
 ) -> None:
     """
     For each crate in context's 'crates' list (or only target_crate if given),
@@ -136,9 +151,14 @@ def process(
     If list_only is True, skip pair detection and analysis.
     If find_pairs is True, find pairs but skip analysis.
     If redo is True, remove existing diagnosis and redo it.
+    If pairs (crate, version) are given, diagnose exactly those releases
+    against their previous ones, and nothing else.
     """
 
     crates_to_process = []
+    if pairs:
+        process_pairs(context, pairs, redo)
+        return
     if target_crate:
         crates_to_process = [target_crate]
         list_crate(context, target_crate)

@@ -92,8 +92,16 @@ Audit findings (paper/plan/code-audit.md):
       paths; labels.xlsx with dropdowns, never overwritten) and compare
       (human vs every analyzer per item, accuracy, MAJOR recall and
       precision, review pages with the labels as analyzer "human")
+- [x] --pair CRATE=VERSION (repeatable): diagnose exactly those
+      releases against their previous ones, same code path as a full
+      run (releases.diagnose_pair shared with find_pairs)
+- [ ] Vetting run round 1 (before the pilot; author's rule: nothing at
+      population scale until a hand-vetted run is fully correct): 8
+      pairs, files + lal + gpt-oss-120b + hybrid, --all-specs, own
+      folder/context; report + vetting sheet. Round 2 after the pilot
+      with the chosen models; the pairs become a regression set
 - [ ] Draw the real sample: needs a --detector pass over the study
-      population (free, no model) into the study lasv.yaml first
+      population (free, no model); only after the vetting run passes
 - [x] Hybrid: a detector MAJOR decides the spec, no query (adabots
       1.5.0 -> 1.6.0 had lost the detector's MAJOR rename, which the
       model missed); when the model is asked, the detector's findings

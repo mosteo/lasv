@@ -106,6 +106,13 @@ def lasv_main() -> None:
              "(unfinished diagnoses are redone by the next run)."
     )
     parser.add_argument(
+        "--pair",
+        action="append",
+        metavar="CRATE=VERSION",
+        help="Diagnose only this release against its previous one "
+             "(repeatable; e.g. for the vetting run)."
+    )
+    parser.add_argument(
         "--fix",
         action="store_true",
         help="Normalize stored model keys (remove ':free') and exit."
@@ -161,7 +168,20 @@ def lasv_main() -> None:
     context.detector = args.detector
     context.hybrid = args.hybrid
 
-    if args.crate:
+    pairs = []
+    for spec in args.pair or []:
+        crate, sep, version = spec.partition("=")
+        if not sep or not crate or not version:
+            print(f"Error: --pair expects CRATE=VERSION, got {spec!r}")
+            sys.exit(1)
+        pairs.append((crate, version))
+    if pairs and args.crate:
+        print("Error: give either a crate or --pair, not both.")
+        sys.exit(1)
+
+    if pairs:
+        print(f"Processing {len(pairs)} pair(s).")
+    elif args.crate:
         print(f"Processing only crate: {args.crate}")
     else:
         print("Processing all crates.")
@@ -171,7 +191,7 @@ def lasv_main() -> None:
         crates.process(context, args.crate,
                        list_only=args.list_only,
                        find_pairs=args.find_pairs,
-                       redo=args.redo)
+                       redo=args.redo, pairs=pairs)
     except CostLimitReached as e:
         context.save()
         print(f"Stopped: {e}")

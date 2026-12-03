@@ -416,6 +416,58 @@ def is_source_crate(context: LasvContext, crate: str) -> bool:
     return not (info.get("external", False) or info.get("binary", False))
 
 
+def diagnose_pair(context: LasvContext, crate: str, v1: str, v2: str,
+                  find_pairs_only: bool = False, redo: bool = False
+                  ) -> None:
+    """
+    Retrieve both releases of the pair v1 -> v2 and (unless
+    find_pairs_only) diagnose it with every configured analyzer: files,
+    the detector if enabled, and each repetition of the model if any.
+    """
+    # Both ends every time: a skipped pair may have left v2 unfetched
+    fetched = retrieve(context, crate, v2) & retrieve(context, crate, v1)
+    if find_pairs_only:
+        context.ensure_release(crate, v2)
+        context.ensure_release(crate, v1)
+        return
+    if not fetched:
+        print(colors.red("      Skipping diagnosis: release missing"))
+        return
+    saved_model = context.model
+    context.model = None
+    run_diagnosis(context, crate, v1, v2, FILES_ANALYZER, redo)
+    if context.detector:
+        run_diagnosis(context, crate, v1, v2,
+                      specs_module.DETECTOR_ANALYZER, redo)
+    context.model = saved_model
+    if context.model:
+        for key in context.analyzer_keys():
+            run_diagnosis(context, crate, v1, v2, key, redo)
+
+
+def process_pair(context: LasvContext, crate: str, version: str,
+                 redo: bool = False) -> bool:
+    """
+    Diagnose one release against its previous release in the index,
+    under the same rules as a full run (source crates only, post-1.0
+    pairs only). Returns False if the pair was not diagnosed.
+    """
+    if not is_source_crate(context, crate):
+        print(f"   Skipping {crate}: non-source crate.")
+        return False
+    v2 = fix_version(version)
+    v1 = find_previous_version(crate, v2)
+    if v1 is None:
+        print(colors.red(f"   No release of {crate} before {v2}."))
+        return False
+    if is_pre_1_0(v1):
+        print(f"   Skipping pair {v1} -> {v2} (v1 is pre-1.0.0)")
+        return False
+    print(f"   Pair: {colors.version(v1)} -> {colors.version(v2)}")
+    diagnose_pair(context, crate, v1, v2, redo=redo)
+    return True
+
+
 def find_pairs(
     context: LasvContext, crate: str, find_pairs_only: bool = False,
     redo: bool = False
@@ -453,25 +505,7 @@ def find_pairs(
         print(f"   Found pair: {colors.version(v1)} -> "
               f"{colors.version(v2)}")
         found_count += 1
-        # Both ends every time: a skipped pair may have left v2 unfetched
-        fetched = retrieve(context, crate, v2) & retrieve(context, crate, v1)
-
-        if find_pairs_only:
-            context.ensure_release(crate, v2)
-            context.ensure_release(crate, v1)
-        elif not fetched:
-            print(colors.red("      Skipping diagnosis: release missing"))
-        else:
-            saved_model = context.model
-            context.model = None
-            run_diagnosis(context, crate, v1, v2, FILES_ANALYZER, redo)
-            if context.detector:
-                run_diagnosis(context, crate, v1, v2,
-                              specs_module.DETECTOR_ANALYZER, redo)
-            context.model = saved_model
-            if context.model:
-                for key in context.analyzer_keys():
-                    run_diagnosis(context, crate, v1, v2, key, redo)
+        diagnose_pair(context, crate, v1, v2, find_pairs_only, redo)
 
         if not context.all_releases and all(counts.values()):
             print(colors.yellow(
