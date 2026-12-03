@@ -325,3 +325,24 @@ def test_empty_cut_reply_is_suspect_without_retry(tmp_path, context,
                      "package A is X : Integer; end A;\n")
     result = specs.compare_spec_content(context, "c", "1.1.0", "x", old, new)
     assert result.status == SpecStatus.SUSPECT and len(calls) == 1
+
+
+@pytest.mark.parametrize("prompt,calls", [("handheld", 1),
+                                          ("structured", 2)])
+def test_empty_finished_reply_is_never_no_changes(tmp_path, context,
+                                                  monkeypatch, prompt,
+                                                  calls):
+    made = []
+
+    def fake_query(*_args):
+        made.append(1)
+        return "", specs.llm.LlmUsage(10, 5, 0.1, finish_reason="stop")
+
+    monkeypatch.setattr(specs.llm, "query_model", fake_query)
+    context.model = "some/model"
+    context.prompt_name = prompt
+    context.start_diagnosis("c", "1.1.0", "x")
+    old, new = _pair(tmp_path, "package A is end A;\n",
+                     "package A is X : Integer; end A;\n")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "x", old, new)
+    assert result.status == SpecStatus.SUSPECT and len(made) == calls

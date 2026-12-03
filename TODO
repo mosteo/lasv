@@ -168,7 +168,12 @@ Audit findings (paper/plan/code-audit.md):
       OpenRouter request (ZDR no longer rests on the account setting);
       a reply without content (reasoning used up the token limit, or a
       filter) failed the whole release's diagnosis, redone and re-paid
-      every run: now the spec is suspect, without a retry when cut
+      every run: now the spec is suspect, without a retry when cut.
+      Second review of these fixes: an empty reply is never "no
+      changes" (also when finished normally); mutation targets also
+      exclude interface progenitors, subtypes and nested private
+      extensions (benchmark-v1 unchanged); instances of a local generic
+      named by expanded name abstain
 Found in the plan review (3 Dec 2026):
 - [x] Detector soundness: an added abstract subprogram, interface
       primitive, or function with a controlling result was ruled minor,

@@ -354,18 +354,38 @@ def _resolve(unit: _Unit, prefix: str, mark: str,
     return ("tagged" if "root" in kinds else "other"), key
 
 
-def _extended_here(unit: _Unit) -> set[str]:
-    """Last components of the parent types of the type extensions
-    declared anywhere in the spec (visible or private part)."""
-    nodes = [e.node for entries in unit.decls.values() for e in entries]
-    nodes += list(unit.full_views.values())
-    parents = set()
-    for node in nodes:
-        tdef = getattr(node, "f_type_def", None)
-        if type(tdef).__name__ == "DerivedTypeDef":
-            name = _norm(tdef.f_subtype_indication.f_name.text)
-            parents.add(name.rsplit(".", 1)[-1])
-    return parents
+def _extended_here(text: str) -> set[str]:
+    """
+    Last components of the types the spec extends anywhere (visible or
+    private parts, nested packages): parents and progenitors of derived
+    types, interfaces, task and protected types, with local subtypes
+    followed to the type they name.
+    """
+    unit = lal.AnalysisContext().get_from_buffer(
+        "unit.ads", text.encode("utf-8"))
+    root = unit.root
+    if root is None:
+        return set()
+
+    def last(node: object) -> str:
+        return _norm(node.text).rsplit(".", 1)[-1]
+
+    names = set()
+    for d in root.findall(lal.DerivedTypeDef):
+        names.add(last(d.f_subtype_indication.f_name))
+        names.update(last(i) for i in d.f_interfaces)
+    for d in root.findall(lal.InterfaceTypeDef):
+        names.update(last(i) for i in d.f_interfaces)
+    for d in root.findall(lal.ProtectedTypeDecl):
+        names.update(last(i) for i in d.f_interfaces)
+    for d in root.findall(lal.TaskTypeDecl):
+        if d.f_definition is not None:
+            names.update(last(i) for i in d.f_definition.f_interfaces)
+    subtypes = {last(s.f_name): last(s.f_subtype.f_name)
+                for s in root.findall(lal.SubtypeDecl)}
+    for _ in range(10):         # subtypes of subtypes
+        names |= {subtypes[n] for n in names if n in subtypes}
+    return names
 
 
 def root_tagged_types(text: str) -> list[tuple[object, bool]]:
@@ -379,7 +399,7 @@ def root_tagged_types(text: str) -> list[tuple[object, bool]]:
     unit = _parse(text, "unit.ads")
     if unit is None:
         return []
-    extended = _extended_here(unit)
+    extended = _extended_here(text)
     found = []
     for key, entries in unit.decls.items():
         if "." in key or key in extended or \
@@ -394,12 +414,17 @@ def root_tagged_types(text: str) -> list[tuple[object, bool]]:
     return found
 
 
+def _prefix(key: str) -> str:
+    """The expanded-name prefix of a declaration key ("" or "pkg.")."""
+    return key[:key.rfind(".") + 1]
+
+
 def _was_tagged(old: _Unit, key: str) -> bool | None:
     """Whether a local type of NEW was a tagged type in OLD: None if
     OLD did not declare it (so no client can have extended it)."""
     if key not in old.decls:
         return None
-    prefix = key[:key.rfind(".") + 1]
+    prefix = _prefix(key)
     return _resolve(old, prefix, key[len(prefix):])[0] in TAGGED
 
 
@@ -412,7 +437,7 @@ def _added_subprogram(key: str, entry: _Entry, new: _Unit,
     derived from the type stop compiling (RM 3.9.3). Not so for a type
     that is new in this release.
     """
-    prefix = key[:key.rfind(".") + 1]
+    prefix = _prefix(key)
     abstract = entry.kind == "AbstractSubpDecl"
     result = _resolve(new, prefix, entry.result) if entry.result \
         else ("", None)
@@ -449,10 +474,10 @@ def _added_instance(key: str, entry: _Entry, new: _Unit,
     of a tagged type of OLD that it names, or of one that a local
     generic names.
     """
-    prefix = key[:key.rfind(".") + 1]
-    generic = _norm(entry.node.f_generic_subp_name.text)
-    if prefix + generic in new.decls:
-        return None
+    prefix = _prefix(key)
+    generic = _norm(entry.node.f_generic_subp_name.text).rsplit(".", 1)[-1]
+    if any(k.rsplit(".", 1)[-1] == generic for k in new.decls):
+        return None             # possibly a local generic
     for word in set(re.findall(r"[a-z_][a-z0-9_]*", entry.text)):
         cls, local = _resolve(new, prefix, word)
         if cls in TAGGED and _was_tagged(old, local or "") is not None:

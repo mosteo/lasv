@@ -240,3 +240,30 @@ private
 end S;
 """
     assert [d.f_name.text for d, _ in root_tagged_types(spec)] == ["Free"]
+
+
+def test_mutation_targets_exclude_progenitors_and_subtypes():
+    from lasv.detector import root_tagged_types  # pylint: disable=C0415
+    spec = """package S is
+   type I is interface;
+   type R is tagged null record;
+   type X is new R and I with null record;
+   type K is interface;
+   subtype KS is K;
+   type Free is tagged null record;
+   package Inner is
+      type Hidden is tagged private;
+   private
+      type Hidden is new KS with null record;
+   end Inner;
+end S;
+"""
+    assert [d.f_name.text for d, _ in root_tagged_types(spec)] == ["Free"]
+
+
+def test_instance_of_a_generic_named_by_expanded_name_abstains():
+    old = TAGGED.replace("end B;", "   generic function Gen return C;\n"
+                         "end B;")
+    new = old.replace("end B;", "   function Make is new B.Gen;\nend B;")
+    changes, abstained = _changes(new, old)
+    assert changes == [] and abstained
