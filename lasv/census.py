@@ -112,8 +112,7 @@ def run_census(context: LasvContext, crates: list[str],
     """Census of the given crates, written as CSV, with totals printed."""
     rows = []
     for crate in crates:
-        if crate in context.blacklist or \
-                not releases.is_source_crate(context, crate):
+        if releases.exclusion(context, crate):
             continue
         last = (context.data["crates"].get(crate) or {}).get("last_version")
         if not last:

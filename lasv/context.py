@@ -168,7 +168,6 @@ class LasvContext:
         self.model_key: str | None = None
         self.all_releases = False
         self.all_specs = False
-        self.blacklist: set = set()
         self.prompt_name: str = "detailed"  # Default prompt name
         self.endpoints: dict[str, Endpoint] = {}
         self.max_cost: float | None = None
@@ -234,7 +233,6 @@ class LasvContext:
         """
         Load optional configuration data.
         Currently supports:
-        - blacklist: list of crate names to skip
         - prompt: name of the prompt to use for LLM analysis
         - models: per-model endpoint, e.g.
             models:
@@ -255,11 +253,9 @@ class LasvContext:
             print(f"Warning: could not load {filename}: {e}")
             return
 
-        blacklist = config.get("blacklist", [])
-        if isinstance(blacklist, list):
-            self.blacklist = {str(name) for name in blacklist}
-        else:
-            print(f"Warning: {filename} blacklist must be a list.")
+        if "blacklist" in config:
+            print(f"Warning: {filename}: 'blacklist' is ignored; the "
+                  "population is defined by rules (releases.exclusion)")
 
         prompt = config.get("prompt")
         if prompt is not None:

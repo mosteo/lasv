@@ -71,11 +71,13 @@ Audit findings (paper/plan/code-audit.md):
 - [x] Core modules: lines <= 79 cols, type hints (D5; lasv_view.py
       still has ~100 long lines; prompts.py line 37 kept to preserve the
       'detailed' prompt hash)
-- [ ] Blacklist (dynamo, functional): no recorded reason; both are
-      silently out of the census. Investigated 3 Dec: it is really a
-      population question (applications: 67 crates, 264 pairs declare
-      executables); author to decide, see roadmap-jsa.md section 4.
-      Then replace the blacklist by a stated rule
+- [x] Blacklist replaced by a rule (author, 3 Dec): crates of which any
+      release declares executables are omitted, even if also libraries
+      (releases.exclusion; cached per crate in lasv.yaml). 72 crates
+      out; 798 analyzable pairs remain, 527 non-major (roadmap 1.1).
+      config.yaml "blacklist" is ignored with a warning
+- [ ] functional enters the population: download its releases at the
+      next census (Step 7)
 
 ## Evaluation (paper/plan/roadmap-jsa.md)
 - [x] Cost of full pass estimated (roadmap §1; naive ~$400-600 frontier)

@@ -316,7 +316,8 @@ def test_process_pair_diagnoses_exactly_one_pair(tmp_path, context,
     monkeypatch.setattr(releases, "find_previous_version",
                         lambda crate, version: {"1.1.0": "1.0.0",
                                                 "1.0.0": "0.9.0"}[version])
-    context.data["crates"]["c"] = {"last_version": "1.1.0"}
+    context.data["crates"]["c"] = {"last_version": "1.1.0",
+                                   "executables": False}
     context.detector = True
     assert releases.process_pair(context, "c", "1.1")    # fixed to 1.1.0
     assert set(context.data["crates"]["c"]["releases"]) == {"1.1.0"}
@@ -326,3 +327,27 @@ def test_process_pair_diagnoses_exactly_one_pair(tmp_path, context,
     assert not releases.process_pair(context, "c", "1.0.0")
     context.data["crates"]["c"]["binary"] = True
     assert not releases.process_pair(context, "c", "1.1.0")
+
+
+def test_crates_declaring_executables_are_out(context, monkeypatch):
+    # Only the oldest release declares one: the whole crate is out
+    index = {"c": {"version": "2.0.0"},
+             "c<2.0.0": {"version": "1.0.0", "executables": ["tool"]},
+             "c<1.0.0": None,
+             "d": {"version": "1.1"}, "d<1.1.0": None}
+    asked = []
+
+    def show(target):
+        asked.append(target)
+        return index[target]
+    monkeypatch.setattr(releases, "show_release", show)
+    context.data["crates"]["c"] = {"last_version": "2.0.0"}
+    context.data["crates"]["d"] = {"last_version": "1.1"}
+    assert releases.exclusion(context, "c") == "declares executables"
+    assert releases.exclusion(context, "d") is None
+    assert context.data["crates"]["c"]["executables"] is True
+    asked.clear()
+    assert releases.exclusion(context, "c")       # cached: alr not asked
+    assert not asked
+    context.data["crates"]["d"]["binary"] = True
+    assert releases.exclusion(context, "d") == "binary"

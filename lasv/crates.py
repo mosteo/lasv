@@ -131,9 +131,6 @@ def process_pairs(context: "LasvContext", pairs: list[tuple[str, str]],
     done = 0
     for crate, version in pairs:
         print(f"Processing {colors.crate(crate)}={version}")
-        if crate in context.blacklist:
-            print(f"   Skipping crate in blacklist: {crate}")
-            continue
         list_crate(context, crate)
         done += releases.process_pair(context, crate, version, redo)
     print(f"Diagnosed {done} of {len(pairs)} pair(s).")
@@ -176,9 +173,6 @@ def process(
     total_patch = 0
 
     for crate in crates_to_process:
-        if crate in context.blacklist:
-            print(f"Skipping crate in blacklist: {crate}")
-            continue
         print(f"Processing crate: {colors.crate(crate)}")
         try:
             pairs, major, minor, patch = releases.find_pairs(

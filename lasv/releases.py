@@ -299,26 +299,46 @@ def fix_version(v: str) -> str:
     return v
 
 
+def show_release(target: str) -> Optional[dict]:
+    """
+    The index manifest of the newest release matching target (a crate
+    name, optionally with a version constraint, as alr takes it), or
+    None if there is none.
+    """
+    try:
+        result = subprocess.run(
+            ["alr", "--format", "show", target],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        if result.stdout.strip() == "":
+            return None
+        return json.loads(result.stdout)
+    except (subprocess.CalledProcessError, FileNotFoundError,
+            json.JSONDecodeError) as e:
+        print(f"Error showing {target}: {e}")
+        return None
+
+
 def find_previous_version(crate: str, version: str) -> Optional[str]:
     """
     Find the previous version of a crate before the given version.
     Returns the previous version string, or None if not found.
     """
-    try:
-        prev_result = subprocess.run(
-            ["alr", "--format", "show", f"{crate}<{version}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        if prev_result.stdout.strip() == "":
-            return None
-        prev_info = json.loads(prev_result.stdout)
-        return fix_version(prev_info.get("version"))
-    except (subprocess.CalledProcessError, FileNotFoundError,
-            json.JSONDecodeError) as e:
-        print(f"Error finding previous version for {crate}<{version}: {e}")
-        return None
+    info = show_release(f"{crate}<{version}")
+    return fix_version(info.get("version")) if info else None
+
+
+def declares_executables(crate: str) -> bool:
+    """True if any release of the crate in the index declares
+    executables."""
+    info = show_release(crate)
+    while info:
+        if info.get("executables"):
+            return True
+        info = show_release(f"{crate}<{fix_version(info['version'])}")
+    return False
 
 
 def is_pre_1_0(version: str) -> bool:
@@ -410,10 +430,26 @@ def iter_pairs(crate: str, last_version: str
         v2 = v1
 
 
-def is_source_crate(context: LasvContext, crate: str) -> bool:
-    """False for binary and external crates, which have no sources."""
-    info = context.data["crates"].get(crate, {}) or {}
-    return not (info.get("external", False) or info.get("binary", False))
+def exclusion(context: LasvContext, crate: str) -> Optional[str]:
+    """
+    Why the crate is outside the population, or None if it is in:
+    binary and external crates have no sources; crates of which any
+    release declares executables are applications (even those that are
+    libraries too), whose compatibility concerns their command line,
+    not their specs. The latter is looked up once and kept in the
+    context.
+    """
+    info = context.data["crates"].get(crate)
+    if info is None:            # not listed: nothing to cache in
+        return ("declares executables" if declares_executables(crate)
+                else None)
+    if info.get("external", False):
+        return "external"
+    if info.get("binary", False):
+        return "binary"
+    if "executables" not in info:
+        info["executables"] = declares_executables(crate)
+    return "declares executables" if info["executables"] else None
 
 
 def diagnose_pair(context: LasvContext, crate: str, v1: str, v2: str,
@@ -449,11 +485,12 @@ def process_pair(context: LasvContext, crate: str, version: str,
                  redo: bool = False) -> bool:
     """
     Diagnose one release against its previous release in the index,
-    under the same rules as a full run (source crates only, post-1.0
-    pairs only). Returns False if the pair was not diagnosed.
+    under the same rules as a full run (crates in the population only,
+    post-1.0 pairs only). Returns False if the pair was not diagnosed.
     """
-    if not is_source_crate(context, crate):
-        print(f"   Skipping {crate}: non-source crate.")
+    reason = exclusion(context, crate)
+    if reason:
+        print(f"   Skipping {crate}: {reason}.")
         return False
     v2 = fix_version(version)
     v1 = find_previous_version(crate, v2)
@@ -482,8 +519,9 @@ def find_pairs(
     counts = {BumpType.MAJOR: 0, BumpType.MINOR: 0, BumpType.PATCH: 0}
     found_count = 0
 
-    if not is_source_crate(context, crate):
-        print("   Skipping: non-source crate.")
+    reason = exclusion(context, crate)
+    if reason:
+        print(f"   Skipping: {reason}.")
         return (0, 0, 0, 0)
 
     last_version = context.data["crates"][crate].get("last_version")
