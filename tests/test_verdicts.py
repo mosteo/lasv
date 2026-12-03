@@ -23,7 +23,7 @@ def test_bump_detection():
 
 def test_compliance_table():
     def verdict(bump, major, minor):
-        return _calculate_compliance(bump, major, minor, "m")[0]
+        return _calculate_compliance(bump, major, minor)[0]
     assert verdict(BumpType.PATCH, [], MINOR) == Compliance.NO
     assert verdict(BumpType.MINOR, MAJOR, []) == Compliance.NO
     assert verdict(BumpType.MINOR, [], []) == Compliance.LAX
@@ -253,3 +253,25 @@ def test_incomparable_discovery_gives_unmatched(tmp_path, context,
     assert diag["spec_discovery"] == {"old": "scan", "new": "gpr"}
     assert diag["specs_unmatched"] == 1 and not diag["changes"]
     assert diag["compliant"] == "incomplete"
+
+
+def test_files_analyzer_is_incomplete_on_unread_changes(
+        tmp_path, context, monkeypatch):
+    paths = {
+        "1.0.0": _release(tmp_path, "1.0.0", {
+            "c.ads": "package C is procedure P; end C;\n"}),
+        "1.1.0": _release(tmp_path, "1.1.0", {
+            "c.ads": "package C is procedure P (X : Integer); end C;\n"}),
+        "1.2.0": _release(tmp_path, "1.2.0", {
+            "c.ads": "PACKAGE C IS procedure P (X : Integer); END C;\n"}),
+    }
+    monkeypatch.setattr(releases, "get_release_path",
+                        lambda crate, version: paths[version])
+    releases.run_diagnosis(context, "c", "1.0.0", "1.1.0", "files", False)
+    releases.run_diagnosis(context, "c", "1.1.0", "1.2.0", "files", False)
+    # A real change it cannot read: no verdict
+    assert context.get_diagnosis("c", "1.1.0", "files")["compliant"] == \
+        "incomplete"
+    # Cosmetic only: it can tell there is no API change
+    assert context.get_diagnosis("c", "1.2.0", "files")["compliant"] == \
+        "lax"

@@ -43,8 +43,8 @@ Audit findings (paper/plan/code-audit.md):
       (found live: gpt-oss-120b wrote "MAJOR (22,1)" and 3 real
       violations in adabots were silently dropped as "no change")
 - [x] Flag finish_reason=length as suspect (B5)
-- [ ] 'files' analyzer says strict for releases whose changed specs it
-      cannot read: report them as unsettled (incomplete) instead?
+- [x] 'files' analyzer: changed specs it cannot read make the verdict
+      incomplete (unless decided); it may now say lax
 - [x] Per-model endpoints in config.yaml (OpenRouter default, LM Studio)
 - [x] Lock on lasv.yaml: a second run refuses to start (stale locks
       taken over); concurrent runs had overwritten each other

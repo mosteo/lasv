@@ -545,19 +545,21 @@ class LasvContext:
 
         bump_type = _detect_version_bump(v1, v2)
         compliance, reason = _calculate_compliance(
-            bump_type, major_changes, minor_changes, analyzer
+            bump_type, major_changes, minor_changes
         )
         decisive = (compliance == Compliance.NO or
                     (bump_type == BumpType.MAJOR and bool(major_changes)))
         unanalyzed = (diag.get('specs_too_large', 0)
                       + diag.get('specs_suspect', 0)
                       + diag.get('specs_abstained', 0)
-                      + diag.get('specs_unmatched', 0))
+                      + diag.get('specs_unmatched', 0)
+                      + diag.get('specs_no_model', 0))
         if unanalyzed and not decisive \
                 and compliance != Compliance.NOT_APPLICABLE:
             compliance = Compliance.INCOMPLETE
-            reason = (f"{unanalyzed} changed spec(s) not decided (too "
-                      "large, unparseable reply or detector abstained).")
+            reason = (f"{unanalyzed} changed spec(s) not decided (no "
+                      "model, too large, unparseable reply, detector "
+                      "abstained or unmatched).")
 
         diag['compliant'] = compliance.value
         if compliance == Compliance.NO:
@@ -655,7 +657,6 @@ def _calculate_compliance(
     bump_type: BumpType,
     major_changes: list,
     minor_changes: list,
-    analyzer: str
 ) -> tuple[Compliance, str]:
     """
     Calculate compliance from the version bump and the detected changes.
@@ -668,14 +669,14 @@ def _calculate_compliance(
         compliance = Compliance.NOT_APPLICABLE
         reason = "No version bump between the two releases."
     elif bump_type == BumpType.MAJOR:
-        if not major_changes and analyzer != 'files':
+        if not major_changes:
             compliance = Compliance.LAX
             reason = "Major version bump but no MAJOR changes found."
     elif bump_type == BumpType.MINOR:
         if major_changes:
             compliance = Compliance.NO
             reason = "Minor version bump but MAJOR changes found."
-        elif not minor_changes and analyzer != 'files':
+        elif not minor_changes:
             compliance = Compliance.LAX
             reason = "Minor version bump but no minor changes found."
     elif bump_type == BumpType.PATCH:

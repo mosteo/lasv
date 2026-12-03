@@ -236,6 +236,8 @@ def compare_specs(
             SpecStatus.ABSTAINED.value, 0)
         diagnosis["specs_unmatched"] = counts.get(
             SpecStatus.UNMATCHED.value, 0)
+        diagnosis["specs_no_model"] = counts.get(
+            SpecStatus.NO_MODEL.value, 0)
         diagnosis["spec_discovery"] = {"old": old.method,
                                        "new": new.method}
         if old.collisions or new.collisions:
