@@ -20,6 +20,7 @@ import os
 import sys
 
 from lasv import agreement
+from lasv import bench
 from lasv import census
 from lasv import crates
 from lasv.context import (
@@ -113,6 +114,14 @@ def lasv_main() -> None:
              "(repeatable; e.g. for the vetting run)."
     )
     parser.add_argument(
+        "--benchmark",
+        metavar="DIR",
+        help="Run the analyzers (--detector, --model, --hybrid, "
+             "--repetitions) on the mutation benchmark in DIR instead of "
+             "releases, score them against its labels and write "
+             "benchmark-report/. Use a context of its own (folder)."
+    )
+    parser.add_argument(
         "--fix",
         action="store_true",
         help="Normalize stored model keys (remove ':free') and exit."
@@ -168,6 +177,10 @@ def lasv_main() -> None:
     context.detector = args.detector
     context.hybrid = args.hybrid
 
+    if args.benchmark:
+        run_benchmark(context, args.benchmark, args.redo)
+        return
+
     pairs = []
     for spec in args.pair or []:
         crate, sep, version = spec.partition("=")
@@ -203,6 +216,25 @@ def lasv_main() -> None:
         print(f"Run cost: ${context.run_cost:.4f}"
               + (f" ({context.unknown_costs} queries without cost)"
                  if context.unknown_costs else ""))
+
+def run_benchmark(context: LasvContext, bench_dir: str,
+                  redo: bool) -> None:
+    """Diagnose and score the mutation benchmark."""
+    try:
+        made = bench.run(context, bench_dir, redo)
+    except CostLimitReached as e:
+        context.save()
+        print(f"Stopped: {e}")
+        sys.exit(3)
+    context.save()
+    print(f"{made} benchmark diagnoses made")
+    path = bench.write_report(context.data, bench_dir, "benchmark-report")
+    print(f"Scores: {path}")
+    if context.repetitions > 1:
+        agreement.print_summary(context)
+    if context.model:
+        print(f"Run cost: ${context.run_cost:.4f}")
+
 
 # Program entry point
 if __name__ == "__main__":

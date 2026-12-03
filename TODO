@@ -127,6 +127,12 @@ Audit findings (paper/plan/code-audit.md):
       verdicts)
 - [ ] Paper (JSA27.tex, Instruments Compared): define the hybrid
       residue as in roadmap-jsa.md ("Hybrid residue")
+- [x] lasv_main.py --benchmark DIR: the mutation benchmark through the
+      study's own comparison code (detector, model, hybrid, repetitions,
+      cost cap, redo), stored as diagnoses of crate "_benchmark", scored
+      against the labels (benchmark-report/benchmark.xlsx: summary, per
+      operator, per pair with "entity found", pages with the label).
+      Detector: 65/144 decided, 0 wrong (MAJOR decides with abstentions)
 - [ ] Human-labelled sample (~60 diffs, codebook) and LLM pilot on v0
 - [x] Size limit per model context instead of the fixed 64 KB skip:
       context_tokens per model in config.yaml (default 131072), minus
