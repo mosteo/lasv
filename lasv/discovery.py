@@ -170,20 +170,22 @@ def unit_name(path: str) -> str | None:
     return match.group(2).lower() if match else None
 
 
-def _ads_in(folder: str, recursive: bool) -> list[str]:
-    """Spec files in a folder, skipping excluded subfolders."""
+def _sources_in(folder: str, recursive: bool,
+                suffixes: tuple[str, ...] = ('.ads',)) -> list[str]:
+    """Source files in a folder, skipping excluded subfolders and nested
+    crates."""
     if not os.path.isdir(folder):
         return []
     if not recursive:
         return sorted(os.path.join(folder, f) for f in os.listdir(folder)
-                      if f.endswith('.ads')
+                      if f.endswith(suffixes)
                       and os.path.isfile(os.path.join(folder, f)))
     result = []
     for root, dirs, files in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if not _is_excluded(d)
                          and not _is_nested_crate(os.path.join(root, d)))
         result.extend(os.path.join(root, f) for f in sorted(files)
-                      if f.endswith('.ads'))
+                      if f.endswith(suffixes))
     return result
 
 
@@ -192,10 +194,13 @@ def _is_generated_config(path: str, crate: str) -> bool:
     return os.path.basename(path).lower() == f"{crate.lower()}_config.ads"
 
 
-def discover_specs(release_path: str, crate: str) -> DiscoveredSpecs:
+def source_files(release_path: str, crate: str,
+                 suffixes: tuple[str, ...] = ('.ads',)
+                 ) -> tuple[list[str], str]:
     """
-    Find the public specs of a release. Raises ReleaseMissingError when
-    the release folder does not exist.
+    Source files of a release's crate with the given suffixes, and the
+    method used to find them (gpr, gpr-partial, scan, none). Raises
+    ReleaseMissingError when the release folder does not exist.
     """
     if not os.path.isdir(release_path):
         raise ReleaseMissingError(f"Release folder missing: {release_path}")
@@ -217,17 +222,25 @@ def discover_specs(release_path: str, crate: str) -> DiscoveredSpecs:
             base = os.path.dirname(gpr)
             for path, recursive in dirs:
                 folder = os.path.normpath(os.path.join(base, path))
-                files.extend(_ads_in(folder, recursive))
+                files.extend(_sources_in(folder, recursive, suffixes))
         if files:
             # Unresolvable entries (variables, concatenations) are lost;
             # scanning the whole crate instead would pull in examples
             # and vendored code, which is worse
             method = 'gpr' if complete else 'gpr-partial'
     if not files:
-        files.extend(_ads_in(crate_root, recursive=True))
+        files.extend(_sources_in(crate_root, True, suffixes))
+    return sorted(set(files)), (method if files else 'none')
 
-    result = DiscoveredSpecs(method=method if files else 'none')
-    for path in sorted(set(files)):
+
+def discover_specs(release_path: str, crate: str) -> DiscoveredSpecs:
+    """
+    Find the public specs of a release, keyed by unit name. Raises
+    ReleaseMissingError when the release folder does not exist.
+    """
+    files, method = source_files(release_path, crate)
+    result = DiscoveredSpecs(method=method)
+    for path in files:
         if _is_generated_config(path, crate):
             continue
         name = unit_name(path) or os.path.basename(path)
