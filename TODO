@@ -26,7 +26,8 @@
       raw/stripped, missing releases) and totals per bump, no model
 - [x] Minimal tests: normalization, discovery, bump detection, verdicts
       (tests/, run with pytest; reply parsing waits for JSON output)
-- [ ] Add a pytest step to .github/workflows/pylint.yml
+- [x] pytest job in .github/workflows/pylint.yml (separate from pylint,
+      which has been failing on every push for style warnings)
 Audit findings (paper/plan/code-audit.md):
 - [x] Spec discovery from alire.toml + GPR Source_Dirs, subdir crates,
       scan fallback, method recorded (A1, A2); releases on disk with no
