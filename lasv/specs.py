@@ -380,6 +380,17 @@ def compare_spec_content(
                                 result.status)
 
 
+def _too_large(context: LasvContext, crate: str, version: str,
+               analyzer: str, path2: str, why: str) -> SpecComparisonResult:
+    """Record a changed spec that does not fit the model's context."""
+    print(colors.yellow(f"         Skipping changed spec too large for "
+                        f"the model: {_short_name(path2)} ({why})"))
+    diag = context.get_diagnosis(crate, version, analyzer)
+    if diag is not None:
+        diag.setdefault('too_large', {})[os.path.basename(path2)] = why
+    return SpecComparisonResult(False, False, SpecStatus.TOO_LARGE)
+
+
 def _ask_model(context: LasvContext, crate: str, version: str,
                analyzer: str, path1: str, path2: str, old_text: str,
                new_text: str,
@@ -396,15 +407,9 @@ def _ask_model(context: LasvContext, crate: str, version: str,
     excess = tokens_over_budget(context.prompt_name, endpoint, old_code,
                                 new_code)
     if excess:
-        print(colors.yellow(
-            f"         Skipping changed spec too large for the model: "
-            f"{_short_name(path2)} (~{excess} tokens, budget "
-            f"{endpoint.input_budget()})"))
-        diag = context.get_diagnosis(crate, version, analyzer)
-        if diag is not None:
-            diag.setdefault('too_large', {})[
-                os.path.basename(path2)] = excess
-        return SpecComparisonResult(False, False, SpecStatus.TOO_LARGE)
+        return _too_large(context, crate, version, analyzer, path2,
+                          f"~{excess} tokens, budget "
+                          f"{endpoint.input_budget()}")
 
     structured = context.prompt_name in prompts.JSON_PROMPTS
 
@@ -412,10 +417,13 @@ def _ask_model(context: LasvContext, crate: str, version: str,
     attempts = 2 if structured else 1
     for attempt in range(attempts):
         context.check_budget()
-        response, usage = llm.query_model(
-            context.model, old_code, new_code, context.prompt_name,
-            context.endpoint()
-        )
+        try:
+            response, usage = llm.query_model(
+                context.model, old_code, new_code, context.prompt_name,
+                endpoint)
+        except llm.ContextTooLong as e:
+            return _too_large(context, crate, version, analyzer, path2,
+                              str(e))
         total_cost = context.record_query(crate, version, analyzer,
                                           os.path.basename(path2), usage,
                                           response)

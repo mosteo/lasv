@@ -119,7 +119,7 @@ def test_input_budget_and_estimate():
         specs.llm.DEFAULT_CONTEXT_TOKENS - specs.llm.REPLY_RESERVE_TOKENS)
     small = specs.llm.estimate_tokens("structured", "a" * 300, "b" * 300)
     big = specs.llm.estimate_tokens("structured", "a" * 3000, "b" * 300)
-    assert big - small == 2700 // specs.llm.CHARS_PER_TOKEN
+    assert big - small == 2700 / specs.llm.CHARS_PER_TOKEN
     # Structured requests are sized with their line numbers
     old, new = specs.model_input("structured", "X; -- c\n", "Y;\n")
     assert (old, new) == ("   1| X;\n", "   1| Y;\n")
@@ -227,3 +227,22 @@ def test_context_clauses_parse():
             "package G is end G;\n")
     assert specs.context_clauses(text) == {
         "with:a.b", "with:c", "with:d", "with:e", "use:f.t"}
+
+
+def test_provider_context_rejection_is_too_large(tmp_path, context,
+                                                 monkeypatch):
+    def reject(*_args):
+        raise specs.llm.ContextTooLong("HTTP 400: maximum context length")
+
+    monkeypatch.setattr(specs.llm, "query_model", reject)
+    context.model = "some/model"
+    old, new = _pair(tmp_path, "package A is end A;\n",
+                     "package A is X : Integer; end A;\n")
+    context.start_diagnosis("c", "1.1.0", "x")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "x", old, new)
+    assert result.status == SpecStatus.TOO_LARGE
+    assert "maximum context" in context.get_diagnosis(
+        "c", "1.1.0", "x")["too_large"]["a.ads"]
+    assert specs.llm.CONTEXT_ERROR.search(
+        "This endpoint's maximum context length is 131072 tokens")
+    assert not specs.llm.CONTEXT_ERROR.search("Invalid API key")

@@ -2,8 +2,10 @@
 This module handles the querying of LLMs through the OpenRouter API.
 """
 
-import os
 import json
+import math
+import os
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -23,9 +25,15 @@ OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 DEFAULT_CONTEXT_TOKENS = 131_072
 # Room kept for the reply, reasoning included, when max_tokens is unset
 REPLY_RESERVE_TOKENS = 16_384
-# Characters per token assumed when sizing a request: low (Ada code with
-# line numbers runs at ~3.5-4), so that requests are never undersized
-CHARS_PER_TOKEN = 3
+# Characters per token assumed when sizing a request. Measured on the
+# vetting run (gpt-oss-120b, structured prompt): 2.56-3.30, so 2.5 errs
+# on the large side; a provider that still finds a request too long is
+# caught as ContextTooLong
+CHARS_PER_TOKEN = 2.5
+# How providers word a request over the context window (HTTP 400)
+CONTEXT_ERROR = re.compile(
+    r"context.{0,20}(length|window|size)|too many (input )?tokens|"
+    r"maximum.{0,30}tokens|prompt is too long", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -59,6 +67,11 @@ class Endpoint:
 
 class LlmError(Exception):
     """A model query failed for good (after any retries)."""
+
+
+class ContextTooLong(LlmError):
+    """The provider rejected the request as longer than the model's
+    context window."""
 
 
 @dataclass(frozen=True)
@@ -122,7 +135,7 @@ def estimate_tokens(prompt_name: str, spec1_content: str,
     """Upper estimate of the input tokens of a comparison request."""
     chars = len(prompts.INSTRUCTIONS[prompt_name]) + len(
         user_content(spec1_content, spec2_content))
-    return -(-chars // CHARS_PER_TOKEN)
+    return math.ceil(chars / CHARS_PER_TOKEN)
 
 
 def query_model(
@@ -185,6 +198,9 @@ def query_model(
 
         if response.status_code != 200:
             status = response.status_code
+            if status == 400 and CONTEXT_ERROR.search(response.text):
+                raise ContextTooLong(f"HTTP 400 from {endpoint.api_base}: "
+                                     f"{response.text[:300]}")
             if status in NON_RETRYABLE or last:
                 raise LlmError(f"HTTP {status} from {endpoint.api_base}: "
                                f"{response.text[:300]}")

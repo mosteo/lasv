@@ -103,6 +103,14 @@ Audit findings (paper/plan/code-audit.md):
       pairs, files + lal + gpt-oss-120b + hybrid, --all-specs, own
       folder/context; report + vetting sheet. Round 2 after the pilot
       with the chosen models; the pairs become a regression set
+- [ ] Vetting r1 finding: repetitions agree on every verdict (kappa
+      1.0) but list different changes in 5 of 18 diagnosis pairs (e.g.
+      one adabots 1.6.0 repetition missed the MAJOR rename): --agreement
+      should also report spec- and change-level agreement (RQ3)
+- [ ] Vetting r1 finding: gpt-oss-120b (via its ZDR provider) twice
+      returned JSON missing only the final "}" with finish_reason stop
+      (aflex 1.7.0, hybrid); now "suspect". Decide: keep, or repair
+      missing trailing closers when the reply otherwise parses
 - [ ] Draw the real sample: needs a --detector pass over the study
       population (free, no model); only after the vetting run passes
 - [x] Hybrid: a detector MAJOR decides the spec, no query (adabots
@@ -117,8 +125,10 @@ Audit findings (paper/plan/code-audit.md):
       context_tokens per model in config.yaml (default 131072), minus
       max_tokens or a 16K reply reserve; requests sized at 3 chars/token
       on the text actually sent; skipped specs recorded with their size
-      (diag 'too_large'), context_tokens in run metadata. Of the 120
-      public specs over 64 KB: 33 exceed a 131K window, 4 a 1M one
+      (diag 'too_large'), context_tokens in run metadata. Sized at 2.5
+      chars/token (vetting run measured 2.56-3.30; 3 underestimated);
+      a provider's context rejection is too_large, not an error. Of the
+      120 public specs over 64 KB: 38 exceed a 131K window, 6 a 1M one
 - [ ] Set context_tokens in config.yaml for every pilot/study model
       (OpenRouter's context_length, or the ZDR provider's if smaller)
 - [x] Codebook: decided in paper/plan/codebook.md; was: how to label
