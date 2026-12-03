@@ -10,7 +10,7 @@ import subprocess
 from collections import Counter
 
 from lasv.context import LasvContext, BumpType
-from lasv.discovery import discover_specs
+from lasv.discovery import comparable, discover_specs
 from lasv import releases
 from lasv.specs import (
     MAX_SPEC_BYTES, SpecStatus, cosmetic_key, read_spec, strip_comments)
@@ -18,7 +18,8 @@ from lasv.specs import (
 FIELDS = [
     "crate", "v1", "v2", "bump", "missing", "discovery_old",
     "discovery_new", "specs_total", "identical", "cosmetic", "changed",
-    "too_large", "added", "removed", "private", "chars_verbatim",
+    "too_large", "added", "removed", "private", "unmatched",
+    "chars_verbatim",
     "chars_noncosmetic", "chars_stripped",
     # Rule-based detector over the changed specs (with --detector)
     "lal_ruled", "lal_abstained", "lal_major", "lal_minor",
@@ -50,8 +51,12 @@ def census_pair(crate: str, v1: str, v2: str, bump: BumpType,
     row["discovery_old"], row["discovery_new"] = old.method, new.method
     names = sorted(set(old.specs) | set(new.specs))
     row["specs_total"] = len(names)
+    matched = comparable(old, new)
     for name in names:
         p1, p2 = old.specs.get(name), new.specs.get(name)
+        if not matched and (p1 is None or p2 is None):
+            row["unmatched"] += 1
+            continue
         settled = releases.classify_file_level(p1, p2)
         if settled is not None:
             row[settled[0].value] += 1

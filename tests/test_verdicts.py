@@ -235,3 +235,21 @@ def test_context_lock(tmp_path, context):
     other.lock()
     other.unlock()
     assert not lock_file.exists()
+
+
+def test_incomparable_discovery_gives_unmatched(tmp_path, context,
+                                                 monkeypatch):
+    old = tmp_path / "releases" / "c" / "c_1.0.0_abc"
+    write(old / "alire.toml", 'name = "c"\nversion = "1.0.0"\n')
+    write(old / "src" / "c.ads", "package C is end C;\n")
+    write(old / "extra" / "c-x.ads", "package C.X is end C.X;\n")
+    paths = {"1.0.0": str(old),
+             "1.1.0": _release(tmp_path, "1.1.0", {
+                 "c.ads": "package C is end C;\n"})}
+    monkeypatch.setattr(releases, "get_release_path",
+                        lambda crate, version: paths[version])
+    releases.run_diagnosis(context, "c", "1.0.0", "1.1.0", "files", False)
+    diag = context.get_diagnosis("c", "1.1.0", "files")
+    assert diag["spec_discovery"] == {"old": "scan", "new": "gpr"}
+    assert diag["specs_unmatched"] == 1 and not diag["changes"]
+    assert diag["compliant"] == "incomplete"

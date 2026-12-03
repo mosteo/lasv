@@ -36,10 +36,20 @@ class ReleaseMissingError(Exception):
 
 @dataclass
 class DiscoveredSpecs:
-    """Specs of one release, keyed by file name (the Ada unit name)."""
+    """Specs of one release, keyed by declared unit name."""
     specs: dict[str, str] = field(default_factory=dict)
     method: str = "none"          # gpr | gpr-partial | scan | none
     collisions: list[str] = field(default_factory=list)
+
+
+def comparable(old: 'DiscoveredSpecs', new: 'DiscoveredSpecs') -> bool:
+    """
+    Whether file-level differences between two releases mean anything:
+    a release found through its project files and one found by scanning
+    (or not found) differ in what they include, not in their API.
+    """
+    gpr = {'gpr', 'gpr-partial'}
+    return old.method == new.method or {old.method, new.method} <= gpr
 
 
 def _is_excluded(name: str) -> bool:
@@ -101,8 +111,9 @@ def gpr_source_dirs(gpr_path: str) -> tuple[list[tuple[str, bool]], bool]:
     Source folders declared in a project file, as (path, recursive)
     pairs relative to the file's folder, and whether they were fully
     resolved. Every Source_Dirs declaration counts (union over scenario
-    case arms). Elements that are not plain string literals (variables,
-    concatenations, Project'Source_Dirs) cannot be resolved here.
+    case arms), and lists appended to Project'Source_Dirs are taken
+    too. Literals joined by string concatenation ("src/" & Target) and
+    variables cannot be resolved here and make the result incomplete.
     """
     with open(gpr_path, 'rb') as f:
         text = _strip_gpr_comments(f.read().decode('utf-8', 'replace'))
@@ -114,21 +125,49 @@ def gpr_source_dirs(gpr_path: str) -> tuple[list[tuple[str, bool]], bool]:
     dirs: list[tuple[str, bool]] = []
     complete = True
     for expr in decls:
-        inner = expr.strip()
-        if inner.startswith('(') and inner.endswith(')'):
-            inner = inner[1:-1]
-        for element in (e.strip() for e in inner.split(',')):
-            if not element:
+        for match in re.finditer(r'"([^"]*)"', expr):
+            before = expr[:match.start()].rstrip()
+            after = expr[match.end():].lstrip()
+            if before.endswith('&') or after.startswith('&'):
+                complete = False      # part of a string concatenation
                 continue
-            literal = re.fullmatch(r'"([^"]*)"', element)
-            if not literal:
-                complete = False
-                continue
-            path = literal.group(1)
+            path = match.group(1)
             recursive = path.endswith('**')
             path = path[:-2] if recursive else path
             dirs.append((path.rstrip('/') or '.', recursive))
+        rest = re.sub(r'"[^"]*"', '', expr)
+        rest = re.sub(r"project\s*'\s*source_dirs", '', rest,
+                      flags=re.IGNORECASE)
+        if re.search(r'[A-Za-z_]', rest):
+            complete = False          # variables or other attributes
     return dirs, complete
+
+
+# First library unit declared in a spec, skipping generic formals
+# ("with procedure ...") and access-to-subprogram types
+_UNIT_DECL = re.compile(
+    r'(?<![\w.])(?<!with )(?<!access )(?<!protected )'
+    r'(package|procedure|function)\s+(?!body\b)([A-Za-z][\w.]*)',
+    re.IGNORECASE)
+
+
+def unit_name(path: str) -> str | None:
+    """
+    The Ada unit a spec file declares, lower-cased (e.g.
+    "interfaces.rp2350.clocks"), or None if it cannot be found. File
+    names are not reliable identities: GNAT's runtime files use
+    shortened ("krunched") names that change between releases.
+    """
+    # Imported here: specs imports nothing from this module, but keep
+    # discovery importable on its own
+    from lasv.specs import read_spec, strip_comments  # pylint: disable=C0415
+    try:
+        text = strip_comments(read_spec(path))
+    except OSError:
+        return None
+    text = re.sub(r'"[^"]*"', '""', text)
+    match = _UNIT_DECL.search(' '.join(text.split()))
+    return match.group(2).lower() if match else None
 
 
 def _ads_in(folder: str, recursive: bool) -> list[str]:
@@ -191,7 +230,7 @@ def discover_specs(release_path: str, crate: str) -> DiscoveredSpecs:
     for path in sorted(set(files)):
         if _is_generated_config(path, crate):
             continue
-        name = os.path.basename(path)
+        name = unit_name(path) or os.path.basename(path)
         if name in result.specs:
             # Same unit in several folders (e.g. per-platform variants):
             # keep the first in sorted order, deterministically

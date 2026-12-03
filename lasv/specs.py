@@ -27,6 +27,8 @@ class SpecStatus(Enum):
     TOO_LARGE = "too_large"      # changed, but above MAX_SPEC_BYTES
     SENT = "sent"                # changed, sent to the model
     SUSPECT = "suspect"          # sent, but the reply could not be parsed
+    UNMATCHED = "unmatched"      # added/removed, but releases discovered
+                                 # by incomparable methods (unreliable)
     RULED = "ruled"              # every difference ruled by the detector
     ABSTAINED = "abstained"      # the detector abstained on something
 

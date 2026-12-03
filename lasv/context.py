@@ -551,7 +551,8 @@ class LasvContext:
                     (bump_type == BumpType.MAJOR and bool(major_changes)))
         unanalyzed = (diag.get('specs_too_large', 0)
                       + diag.get('specs_suspect', 0)
-                      + diag.get('specs_abstained', 0))
+                      + diag.get('specs_abstained', 0)
+                      + diag.get('specs_unmatched', 0))
         if unanalyzed and not decisive \
                 and compliance != Compliance.NOT_APPLICABLE:
             compliance = Compliance.INCOMPLETE

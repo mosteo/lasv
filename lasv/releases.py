@@ -21,7 +21,7 @@ from lasv.context import (
 )
 from lasv import specs as specs_module
 from lasv.specs import SpecComparisonResult, SpecStatus
-from lasv.discovery import discover_specs
+from lasv.discovery import comparable, discover_specs
 from lasv import colors
 
 FILES_ANALYZER = "files"
@@ -199,10 +199,14 @@ def compare_specs(
         return _decided(bump_type, has_major, has_minor)
 
     decided = False
+    matched = comparable(old, new)
     for name in names:
-        settled = _file_level_change(context, crate, v2, analyzer,
-                                     old.specs.get(name),
-                                     new.specs.get(name))
+        p1, p2 = old.specs.get(name), new.specs.get(name)
+        if not matched and (p1 is None or p2 is None):
+            account(SpecComparisonResult(False, False,
+                                         SpecStatus.UNMATCHED))
+            continue
+        settled = _file_level_change(context, crate, v2, analyzer, p1, p2)
         if settled is None:
             pending.append(name)
         elif account(settled):
@@ -230,6 +234,8 @@ def compare_specs(
             SpecStatus.SUSPECT.value, 0)
         diagnosis["specs_abstained"] = counts.get(
             SpecStatus.ABSTAINED.value, 0)
+        diagnosis["specs_unmatched"] = counts.get(
+            SpecStatus.UNMATCHED.value, 0)
         diagnosis["spec_discovery"] = {"old": old.method,
                                        "new": new.method}
         if old.collisions or new.collisions:
