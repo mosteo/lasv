@@ -73,7 +73,10 @@ Audit findings (paper/plan/code-audit.md):
 - [x] Cost of full pass estimated (roadmap §1; naive ~$400-600 frontier)
 - [ ] Census refresh: population is 750 pairs (240 crates, 990
       releases); only 479 were downloaded so far, fetch the rest
-- [ ] Ground truth: ~120 mutation pairs + ~80 human-labeled diffs
+- [x] Mutation benchmark v0: lasv_mutate.py, 12 operators x 12 pairs
+      from distinct crates, GNAT syntax-checked (paper/data/benchmark-v0);
+      detector: 0 wrong, rules 60/144, abstains on semantic categories
+- [ ] Human-labelled sample (~60 diffs, codebook) and LLM pilot on v0
 - [ ] Codebook: decide how to label an added defaulted parameter
       (compatible for calls, breaks renamings and access-to-subprogram,
       overriding primitives, generic actuals) (C3); with clauses and
