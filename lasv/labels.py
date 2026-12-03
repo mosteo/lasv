@@ -205,32 +205,27 @@ def write_sample(items: list[Item], population: dict, params: dict,
     _write_label_workbook(items, labels)
 
 
-def _validation(sheet, column: str, values: list[str], rows: int) -> None:
-    """Restrict a column (below the header) to a list of values."""
+def add_validation(sheet, column: int, values: list[str],
+                   rows: int) -> None:
+    """Restrict a column (1-based, below the header) to a list of
+    values."""
     # pylint: disable=import-outside-toplevel
+    from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.datavalidation import DataValidation
     check = DataValidation(type="list",
                            formula1='"' + ",".join(values) + '"',
                            allow_blank=True)
     check.error = "Pick a value from the list."
     sheet.add_data_validation(check)
-    check.add(f"{column}2:{column}{rows + 1}")
+    letter = get_column_letter(column)
+    check.add(f"{letter}2:{letter}{rows + 1}")
 
 
 def _write_label_workbook(items: list[Item], path: str) -> None:
     """The workbook the labeller fills in."""
-    # pylint: disable=import-outside-toplevel
-    from openpyxl import Workbook
-    book = Workbook()
-    info = book.active
-    info.title = "Instructions"
-    for line in INSTRUCTIONS:
-        info.append([line])
-    info.append([])
-    info.append(["Categories:"])
-    for category in prompts.CATEGORIES:
-        info.append([f"   {category}"])
-    info.column_dimensions["A"].width = 90
+    book = report.instructions_book(
+        INSTRUCTIONS + ["", "Categories:"]
+        + [f"   {c}" for c in prompts.CATEGORIES])
     sheet = report.add_sheet(
         book, "Items",
         ["item", "page", "unit", "no API change", "excluded", "notes"],
@@ -241,7 +236,7 @@ def _write_label_workbook(items: list[Item], path: str) -> None:
     for row, item in enumerate(sorted(items, key=lambda i: i.item), 2):
         sheet.cell(row, 2).hyperlink = item.page()
         sheet.cell(row, 2).style = "Hyperlink"
-    _validation(sheet, "D", [YES], len(items))
+    add_validation(sheet, 4, [YES], len(items))
     changes = report.add_sheet(
         book, "Changes",
         ["item", "severity", "category", "entity", "line", "side",
@@ -249,10 +244,11 @@ def _write_label_workbook(items: list[Item], path: str) -> None:
         widths={"category": 22, "entity": 25, "rationale": 70})
     ids = [i.item for i in items]
     if ids:
-        _validation(changes, "A", ids, CHANGE_ROWS)
-    _validation(changes, "B", SEVERITIES, CHANGE_ROWS)
-    _validation(changes, "C", list(prompts.CATEGORIES), CHANGE_ROWS)
-    _validation(changes, "F", SIDES, CHANGE_ROWS)
+        add_validation(changes, 1, ids, CHANGE_ROWS)
+    add_validation(changes, 2, SEVERITIES, CHANGE_ROWS)
+    add_validation(changes, 3, list(prompts.CATEGORIES),
+                   CHANGE_ROWS)
+    add_validation(changes, 6, SIDES, CHANGE_ROWS)
     book.save(path)
 
 

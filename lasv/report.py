@@ -497,7 +497,7 @@ LEGEND = [
 ]
 
 
-def _spec_cell(spec: SpecView, analyzer: str) -> str:
+def spec_cell(spec: SpecView, analyzer: str) -> str:
     """Status of a spec for one analyzer, with its findings counted."""
     status = spec.status.get(analyzer, NO_STATUS)
     found = [f.severity for f in spec.findings if f.analyzer == analyzer]
@@ -541,6 +541,19 @@ def add_sheet(workbook, title: str, header: list[str], rows: list[list],
         width = (widths or {}).get(name, max(10, min(40, len(name) + 2)))
         sheet.column_dimensions[get_column_letter(i)].width = width
     return sheet
+
+
+def instructions_book(lines: list[str]):
+    """A new workbook whose first sheet, Instructions, holds lines."""
+    # pylint: disable=import-outside-toplevel
+    from openpyxl import Workbook
+    book = Workbook()
+    info = book.active
+    info.title = "Instructions"
+    for line in lines:
+        info.append([line])
+    info.column_dimensions["A"].width = 90
+    return book
 
 
 def agree(verdicts: list[str]) -> str:
@@ -607,7 +620,7 @@ def _specs_rows(pairs: list[PairView], analyzers: list[str]
             worst = next((s for s in ("MAJOR", "minor")
                           if s in severities), "")
             rows.append([pair.crate, pair.old, pair.new, pair.bump, unit,
-                         "diff", *[_spec_cell(spec, a) for a in analyzers],
+                         "diff", *[spec_cell(spec, a) for a in analyzers],
                          worst,
                          ", ".join(spec.context_removed),
                          spec.old or "", spec.new or "",

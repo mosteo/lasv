@@ -95,6 +95,9 @@ Audit findings (paper/plan/code-audit.md):
 - [x] --pair CRATE=VERSION (repeatable): diagnose exactly those
       releases against their previous ones, same code path as a full
       run (releases.diagnose_pair shared with find_pairs)
+- [x] lasv_report.py --vetting: vetting.xlsx with the author's
+      checklist per pair and per changed spec (dropdowns), and every
+      .ads file of each release marked included/private/not included
 - [ ] Vetting run round 1 (before the pilot; author's rule: nothing at
       population scale until a hand-vetted run is fully correct): 8
       pairs, files + lal + gpt-oss-120b + hybrid, --all-specs, own
