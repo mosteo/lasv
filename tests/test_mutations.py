@@ -27,9 +27,20 @@ end Boxes;
 """
 
 
+SHAPES = """package Shapes is
+   type Shape is interface;
+   type Circle is tagged record
+      R : Float;
+   end record;
+end Shapes;
+"""
+SOURCES = {"generic_formal_required": GENERIC,
+           "add_abstract_primitive": SHAPES}
+
+
 @pytest.mark.parametrize("operator", sorted(OPERATORS))
 def test_operator_keeps_a_parseable_spec(operator):
-    source = GENERIC if operator == "generic_formal_required" else SPEC
+    source = SOURCES.get(operator, SPEC)
     mutation = mutate(source, operator, random.Random(1))
     assert mutation is not None, operator
     assert mutation.new_text != source
@@ -54,3 +65,17 @@ def test_private_part_only_is_no_change_for_the_detector():
     mutation = mutate(SPEC, "private_part_only", random.Random(1))
     result = detect(SPEC, mutation.new_text)
     assert not result.changes and result.settled
+
+
+def test_added_primitive_is_major_for_the_detector():
+    for seed in range(4):       # both shapes: abstract and function
+        mutation = mutate(SHAPES, "add_abstract_primitive",
+                          random.Random(seed))
+        result = detect(SHAPES, mutation.new_text)
+        assert result.settled, result.abstained
+        assert [c.severity for c in result.changes] == ["MAJOR"]
+    assert mutate(SPEC, "add_abstract_primitive", random.Random(1)) \
+        is None                 # no tagged type to extend
+    untagged = SPEC.replace("is record", "is record  -- tagged interface")
+    assert mutate(untagged, "add_abstract_primitive",
+                  random.Random(1)) is None

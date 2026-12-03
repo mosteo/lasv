@@ -74,6 +74,11 @@ grew or changed compatibly, it is "minor". Rules:
   default is minor.
 - Adding a visible declaration is minor. Adding a parameter with a
   default value is minor.
+- Except: adding a primitive that every type extension must override is
+  MAJOR, since clients' derived types stop compiling: an abstract
+  subprogram of a visible tagged type or interface, or a function whose
+  result is such a type (a controlling result), unless it overrides an
+  inherited operation. A null procedure is minor.
 - Contract aspects: adding or strengthening a Pre, or weakening or
   removing a Post, is MAJOR; weakening or removing a Pre, or adding or
   strengthening a Post, is minor. Tightening a subtype predicate or a

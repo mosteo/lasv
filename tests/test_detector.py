@@ -120,3 +120,78 @@ def test_use_type_clause_does_not_crash():
         "   C : constant Integer := 1;\n",
         "   C : constant Integer := 1;\n   use type Interfaces.C.int;\n"))
     assert not changes and abstained
+
+
+TAGGED = """package B is
+   type I is interface;
+   type J is interface and I;
+   type R is abstract tagged null record;
+   type D is new R with null record;
+   type U is range 1 .. 9;
+   type C is tagged null record;
+   subtype S is C;
+   subtype V is U range 1 .. 5;
+   procedure Old (X : I) is abstract;
+end B;
+"""
+
+
+def _added(decls: str) -> tuple[list, list]:
+    return _changes(TAGGED.replace("end B;", decls + "\nend B;"), TAGGED)
+
+
+def test_primitives_extensions_must_override_are_major():
+    # Codebook C9: every client type extension stops compiling
+    for decl in ("procedure N (X : I) is abstract;",
+                 "procedure N (X : access R) is abstract;",
+                 "function N return R;",
+                 "function N (Y : Integer) return not null access R;",
+                 "not overriding function N return D;",
+                 "function N return S;"):     # subtype of tagged C
+        changes, abstained = _added(decl)
+        assert changes == [("MAJOR", "n", "declaration_added")], decl
+        assert not abstained
+
+
+def test_compatible_primitives_stay_minor():
+    for decl in ("procedure N (X : I) is null;",
+                 "procedure N (X : R);",
+                 "function N (X : R) return Integer;",
+                 "function N return R'Class;",
+                 "overriding function N return D;",
+                 "function N return U;",
+                 "function N return V;"):     # subtype of an untagged
+        changes, abstained = _added(decl)
+        assert changes == [("minor", "n", "declaration_added")], decl
+        assert not abstained
+
+
+def test_primitives_the_syntax_cannot_settle_abstain():
+    for decl in ("procedure N (X : J) is abstract;",   # may override
+                 "function N return D;",               # may override
+                 "overriding procedure N (X : D) is abstract;",
+                 "function N (X : U; Y : U) return U is abstract;"):
+        changes, abstained = _added(decl)
+        assert changes == [] and abstained, decl
+
+
+def test_full_views_and_comments_do_not_mislead():
+    old = """package Q is
+   type T is tagged private;
+   type W is tagged private;
+   type Rec is record  --  not tagged: a new interface with fields
+      X : Integer;
+   end record;
+private
+   type T is tagged null record;
+   type W is new T with null record;
+end Q;
+"""
+    def added(decl):
+        new = old.replace("private\n", decl + "\nprivate\n", 1)
+        return _changes(new, old)
+    assert added("function N return T;")[0] == \
+        [("MAJOR", "n", "declaration_added")]
+    assert added("function N return W;")[0] == []    # may override
+    assert added("function N return Rec;")[0] == \
+        [("minor", "n", "declaration_added")]

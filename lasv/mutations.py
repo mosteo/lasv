@@ -13,6 +13,8 @@ from typing import Callable
 
 import libadalang as lal
 
+from lasv.detector import root_tagged_types
+
 # Names introduced by mutations; unlikely to clash with real code
 ADDED_OP = "Lasv_Added_Operation"
 ADDED_PARAM = "Lasv_Option"
@@ -321,6 +323,31 @@ def generic_formal_required(t: _Text, item: object,
                     "Generic formal without default added")
 
 
+def add_abstract_primitive(t: _Text, item: object,
+                           rng: random.Random) -> Mutation | None:
+    """
+    Add a primitive that type extensions must override, right after the
+    type: an abstract procedure of an interface or abstract type, else a
+    function with a controlling result. MAJOR (codebook C9).
+    """
+    del item                    # the detector classifies the types
+    types = root_tagged_types(t.text)
+    if not types:
+        return None
+    d, abstract = rng.choice(types)
+    name = d.f_name.text
+    _, end = t.span(d)
+    if abstract:
+        decl = f"procedure {ADDED_OP} (Self : {name}) is abstract;"
+    else:
+        decl = f"function {ADDED_OP} return {name};"
+    return Mutation("add_abstract_primitive",
+                    t.replace(end, end, f"\n{_indent(t, d)}{decl}"),
+                    "MAJOR", "declaration_added", ADDED_OP,
+                    f"Primitive {ADDED_OP} of {name} added: type "
+                    "extensions must override it")
+
+
 OPERATORS: dict[str, Operator] = {
     "remove_subprogram": remove_subprogram,
     "add_subprogram": add_subprogram,
@@ -334,6 +361,8 @@ OPERATORS: dict[str, Operator] = {
     "mark_obsolescent": mark_obsolescent,
     "private_part_only": private_part_only,
     "generic_formal_required": generic_formal_required,
+    # Appended last: earlier operators draw the same pairs as in v0
+    "add_abstract_primitive": add_abstract_primitive,
 }
 
 

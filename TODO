@@ -84,8 +84,9 @@ Audit findings (paper/plan/code-audit.md):
 - [x] Census refresh (index a2610551, 2 Dec 2026): 1,163 pairs, 1,072
       analyzable; 103 releases unretrievable (91 pairs excluded)
 - [x] Mutation benchmark v0: lasv_mutate.py, 12 operators x 12 pairs
-      from distinct crates, GNAT syntax-checked (paper/data/benchmark-v0);
-      detector: 0 wrong, rules 60/144, abstains on semantic categories
+      from distinct crates, GNAT syntax-checked; detector: 0 wrong,
+      rules 60/144, abstains on semantic categories. Now
+      paper/data/benchmark-v1 (13 operators, 156 pairs; see C9 below)
 - [x] Review report: lasv_report.py writes results.xlsx (Pairs,
       Diagnoses, Specs, Changes; filterable, verdicts colored) and one
       HTML page per changed spec (side-by-side diff, every analyzer's
@@ -147,12 +148,19 @@ Audit findings (paper/plan/code-audit.md):
       Benchmark and study diagnoses refused in the same lasv.yaml
       (agreement, reports and labelling read every crate in it)
 Found in the plan review (3 Dec 2026):
-- [ ] Detector soundness: an added abstract subprogram, interface
-      primitive, or function returning a tagged type of the spec is
-      ruled minor, but breaks every client type extension (must
-      override). Codebook decision needed (recommended MAJOR); the
-      detector should abstain on these at least; benchmark operator
-      add_abstract_primitive. Vetting r1 has none (checked)
+- [x] Detector soundness: an added abstract subprogram, interface
+      primitive, or function with a controlling result was ruled minor,
+      but breaks every client type extension. Author's decision (3 Dec
+      2026): MAJOR (codebook C9, rule 2b; rationale with Java and Rust
+      in the codebook and the paper). Detector rules MAJOR from the
+      syntax tree (types of the same package; full views of tagged
+      private types read; local subtypes followed), abstains when the
+      addition may override an inherited operation; prompt rule added;
+      benchmark operator add_abstract_primitive (benchmark-v1: v0's 144
+      pairs unchanged + 12; detector 12/12 MAJOR, 0 wrong overall).
+      Vetting r1 rechecked: detector output identical, no new
+      abstention. Census detector figures (roadmap 1.1) to refresh at
+      the detector pass
 - [ ] Step 7 is not runnable as written: no way to run k=3 on
       minor+patch only (needs a bump filter, e.g. --bumps minor,patch)
 - [ ] Hybrid figures: the hybrid asks the model exactly the plain

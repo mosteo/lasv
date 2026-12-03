@@ -7,7 +7,13 @@ looks like, and abstains on every other difference, which is then left
 to a model or a human:
 
 - a visible declaration removed: MAJOR (clients naming it break);
-- a visible declaration added: minor;
+- a visible declaration added: minor, except a primitive that every
+  client type extension must then override (codebook C9): an abstract
+  subprogram of a visible tagged type or interface declared in the
+  same package, or a function with a controlling result of one, MAJOR;
+  abstain when such an addition may override an inherited operation
+  (derived types without "not overriding"), or when the types involved
+  cannot be told without name resolution;
 - a subprogram with a single overload in both versions:
   - only trailing parameters with defaults added: minor;
   - a parameter added without default, or removed: MAJOR (calls with
@@ -24,6 +30,7 @@ to a model or a human:
 
 The private part is never looked at.
 """
+import re
 from dataclasses import dataclass, field
 
 import libadalang as lal
@@ -184,6 +191,9 @@ class _Unit:
     decls: dict[str, list[_Entry]]
     anonymous: list[str]
     whole: str = ""          # for units without a public part
+    # Full views of the private part's top-level types, only to tell
+    # whether a visible tagged private type is derived
+    full_views: dict[str, object] = field(default_factory=dict)
 
 
 def _parse(text: str, filename: str) -> _Unit | None:
@@ -203,7 +213,12 @@ def _parse(text: str, filename: str) -> _Unit | None:
     if type(package).__name__ in ("PackageDecl", "GenericPackageInternal"):
         _collect(package.f_public_part.f_decls, "", decls, anonymous)
         name = _norm(package.f_package_name.text)
-        return _Unit(kind, name, _formals(item), decls, anonymous)
+        private = package.f_private_part
+        full_views = {_norm(d.f_name.text): d
+                      for d in (private.f_decls if private else [])
+                      if type(d).__name__ == "ConcreteTypeDecl"}
+        return _Unit(kind, name, _formals(item), decls, anonymous,
+                     full_views=full_views)
     return _Unit(kind, "", _formals(item), {}, [], whole=_norm(item.text))
 
 
@@ -257,6 +272,152 @@ def _compare_subp(name: str, old: _Entry, new: _Entry,
     result.abstained.append(f"{name}: declaration changed")
 
 
+# Type declarations (incomplete ones come with their completion)
+TYPE_KINDS = ("ConcreteTypeDecl", "IncompleteTaggedTypeDecl",
+              "IncompleteTypeDecl")
+ACCESS_PREFIX = re.compile(r"^(not null )?access (constant |all )?")
+
+
+def _extension(node: object) -> str | None:
+    """
+    How clients can extend a type declaration, from its syntax: "root"
+    (a tagged type or interface deriving from nothing), "derived" (a
+    type extension or an interface with progenitors, which may inherit
+    primitives), "private" (tagged private: its full view tells), or
+    None (untagged, or not extensible: tasks, protected types).
+    """
+    if type(node).__name__ == "IncompleteTaggedTypeDecl":
+        return "root"               # its completion is also visible
+    tdef = getattr(node, "f_type_def", None)
+    kind = type(tdef).__name__
+    if kind == "InterfaceTypeDef":
+        return "derived" if len(tdef.f_interfaces) else "root"
+    if kind == "RecordTypeDef":
+        return "root" if tdef.f_has_tagged.p_as_bool else None
+    if kind == "PrivateTypeDef":
+        return "private" if tdef.f_has_tagged.p_as_bool else None
+    if kind == "DerivedTypeDef" and (
+            tdef.f_record_extension is not None
+            or tdef.f_has_with_private.p_as_bool or len(tdef.f_interfaces)):
+        return "derived"
+    return None
+
+
+def _type_class(unit: _Unit, prefix: str, mark: str,
+                depth: int = 0) -> str:
+    """
+    What a subtype mark of a profile denotes, as far as the syntax of
+    this spec tells: "tagged" or "derived" (a tagged type or interface
+    declared in the same package, derived ones possibly inheriting
+    primitives), "other" (an untagged type declared there, or a name
+    declared elsewhere), or "unknown" (another kind of local
+    declaration, or an expanded name that may denote one). Local
+    subtypes are followed to the mark they constrain.
+    """
+    mark = ACCESS_PREFIX.sub("", mark)
+    if "." in mark or "'" in mark:
+        last = mark.rsplit(".", 1)[-1]
+        if "'" in mark or prefix + last not in unit.decls:
+            return "other"          # T'Class, or declared elsewhere
+        return "unknown"
+    entries = unit.decls.get(prefix + mark)
+    if not entries:
+        return "other"
+    if len(entries) == 1 and entries[0].kind == "SubtypeDecl" and \
+            depth < 10:
+        indication = entries[0].node.f_subtype
+        if indication.f_constraint is None or \
+                type(indication.f_constraint).__name__ == \
+                "RangeConstraint":
+            return _type_class(unit, prefix, _norm(
+                indication.f_name.text), depth + 1)
+        return "unknown"
+    if any(e.kind not in TYPE_KINDS for e in entries):
+        return "unknown"
+    kinds = {_extension(e.node) for e in entries}
+    if "private" in kinds:
+        full = unit.full_views.get(mark) if not prefix else None
+        # Nested packages' private parts are not read: assume derived
+        kinds.add(_extension(full) if full is not None else "derived")
+    if "derived" in kinds:
+        return "derived"
+    return "tagged" if "root" in kinds else "other"
+
+
+def root_tagged_types(text: str) -> list[tuple[object, bool]]:
+    """
+    Visible top-level tagged types and interfaces of a package spec that
+    derive from nothing, so they inherit no primitive: (declaration,
+    whether abstract). For the mutation benchmark.
+    """
+    unit = _parse(text, "unit.ads")
+    found = []
+    for key, entries in (unit.decls.items() if unit else []):
+        if "." in key or _type_class(unit, "", key) != "tagged":
+            continue
+        for e in entries:
+            tdef = getattr(e.node, "f_type_def", None)
+            if type(e.node).__name__ == "ConcreteTypeDecl":
+                abstract = type(tdef).__name__ == "InterfaceTypeDef" or \
+                    tdef.f_has_abstract.p_as_bool
+                found.append((e.node, abstract))
+    return found
+
+
+def _added_subprogram(key: str, entry: _Entry,
+                      unit: _Unit) -> str | None:
+    """
+    Severity of an added subprogram ("MAJOR" or "minor"), or None to
+    abstain. A new abstract primitive, or a function with a controlling
+    result, must be overridden by every type extension: clients that
+    derived from the type stop compiling (RM 3.9.3).
+    """
+    prefix = key[:key.rfind(".") + 1]
+    marks = [p[2] for p in entry.params or []]
+    result = entry.result
+    abstract = entry.kind == "AbstractSubpDecl"
+    result_class = _type_class(unit, prefix, result) if result else ""
+    if not abstract and result_class in ("", "other"):
+        return "minor"
+    classes = {_type_class(unit, prefix, m) for m in marks}
+    if result:
+        classes.add(result_class)
+    if "unknown" in classes:
+        return None
+    controlling = classes & {"tagged", "derived"} if abstract else \
+        {result_class}
+    if not controlling:
+        return None                 # abstract, but of no tagged type
+    if entry.text.startswith("overriding "):
+        # Overrides an inherited operation, whose obligations clients
+        # already had: an abstract one changes nothing, a concrete one
+        # made abstract cannot be told from the syntax
+        return None if abstract else "minor"
+    if "derived" in controlling and \
+            not entry.text.startswith("not overriding "):
+        return None                 # may override an inherited one
+    return "MAJOR"
+
+
+def _rule_added(name: str, entries: list[_Entry], unit: _Unit,
+                result: Detection) -> None:
+    """Rules for a visible declaration added under a new name."""
+    line, col = _pos(entries[0])
+    verdicts = {_added_subprogram(name, e, unit) if e.params is not None
+                else "minor" for e in entries}
+    if None in verdicts:
+        result.abstained.append(
+            f"{name}: added primitive may need overriding")
+    elif "MAJOR" in verdicts:
+        result.changes.append(Change(
+            "MAJOR", line, col, name, "declaration_added",
+            "Primitive added that type extensions must override"))
+    else:
+        result.changes.append(Change(
+            "minor", line, col, name, "declaration_added",
+            "Visible declaration added"))
+
+
 def detect(old_text: str, new_text: str,
            filename: str = "unit.ads") -> Detection:
     """Rule on the public API changes between two spec texts."""
@@ -299,10 +460,7 @@ def detect(old_text: str, new_text: str,
                 "Visible declaration removed"))
             continue
         if not o_list:
-            line, col = _pos(n_list[0])
-            result.changes.append(Change(
-                "minor", line, col, name, "declaration_added",
-                "Visible declaration added"))
+            _rule_added(name, n_list, new, result)
             continue
         o_texts = sorted(e.text for e in o_list)
         n_texts = sorted(e.text for e in n_list)
