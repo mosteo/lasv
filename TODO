@@ -133,6 +133,11 @@ Audit findings (paper/plan/code-audit.md):
       against the labels (benchmark-report/benchmark.xlsx: summary, per
       operator, per pair with "entity found", pages with the label).
       Detector: 65/144 decided, 0 wrong (MAJOR decides with abstentions)
+      Smoke test (292a0f1, gpt-oss-120b, 1 repetition, $0.10, rerun 0
+      queries): plain 139/144 (3 add_post called MAJOR, 2 detector
+      MAJORs called minor); hybrid 143/144, 79 queries (the miss:
+      add_defaulted_param-07 read as "parameterless Initialize removed",
+      a model error; the plain call got it right). Not a pilot result
 - [ ] Human-labelled sample (~60 diffs, codebook) and LLM pilot on v0
 - [x] Size limit per model context instead of the fixed 64 KB skip:
       context_tokens per model in config.yaml (default 131072), minus
