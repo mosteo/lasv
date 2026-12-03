@@ -158,18 +158,21 @@ def query_model(
     sent_spec_chars = len(spec1_content) + len(spec2_content)
 
     sent_params = dict(endpoint.params)
-    if endpoint.is_openrouter():
-        sent_params.setdefault("usage", {"include": True})
-    if prompt_name in prompts.JSON_PROMPTS:
+    structured = prompt_name in prompts.JSON_PROMPTS
+    if structured:
         sent_params.setdefault("response_format", {
             "type": "json_schema",
             "json_schema": {"name": "spec_changes", "strict": True,
                             "schema": prompts.reply_schema()}})
-        if endpoint.is_openrouter():
+    if endpoint.is_openrouter():
+        sent_params.setdefault("usage", {"include": True})
+        provider = dict(sent_params.get("provider") or {})
+        # Zero-data-retention endpoints only, whatever the account says
+        provider.setdefault("zdr", True)
+        if structured:
             # Only route to providers that enforce the schema
-            provider = dict(sent_params.get("provider") or {})
             provider.setdefault("require_parameters", True)
-            sent_params["provider"] = provider
+        sent_params["provider"] = provider
     body = {"model": model,
             "messages": [{"role": "system", "content": prompt},
                          {"role": "user", "content": user_content(
@@ -219,10 +222,11 @@ def query_model(
 
         choices = result.get("choices") if isinstance(result, dict) else None
         if choices:
-            content = choices[0].get("message", {}).get("content")
-            if content is None:
-                raise LlmError("Empty reply (finish_reason: "
-                               f"{choices[0].get('finish_reason')})")
+            # No content (e.g. a reasoning model that spent its token
+            # limit, or a filtered reply): an empty reply, judged by the
+            # caller on its finish reason, not an error that would undo
+            # the whole release's diagnosis
+            content = choices[0].get("message", {}).get("content") or ""
             return content, _usage_from(
                 result, choices[0], endpoint,
                 LlmUsage(spec_chars=sent_spec_chars,

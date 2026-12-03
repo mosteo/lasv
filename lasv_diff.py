@@ -45,7 +45,7 @@ def release_folder(crate: str, version: str) -> Optional[str]:
     """The crate's folder inside a release on disk, or None."""
     try:
         path = releases.get_release_path(crate, version)
-    except alr.AlrError:
+    except alr.AlrFailed:
         return None
     if not os.path.isdir(path):
         return None
@@ -95,4 +95,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    alr.main_guard(main)

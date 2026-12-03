@@ -72,3 +72,5 @@ def test_benchmark_and_study_never_share_a_context():
     assert bench.mixing_error(study, True)
     assert bench.mixing_error(only, False)
     assert bench.mixing_error(both, False)
+    assert bench.mixing_error(both, None)           # readers refuse too
+    assert bench.mixing_error(only, None) is None

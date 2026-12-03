@@ -141,14 +141,17 @@ def lasv_main() -> None:
     atexit.register(context.save)
     context.load_config()
 
+    if args.benchmark and (args.census or args.pair or args.crate
+                           or args.fix or args.agreement):
+        print("Error: --benchmark runs on its own.")
+        sys.exit(1)
+    if not args.fix:
+        bench.exit_if_mixed(context.data, None if args.agreement
+                            else bool(args.benchmark))
+
     if args.agreement:
         agreement.print_summary(context)
         return
-
-    mixing = bench.mixing_error(context.data, bool(args.benchmark))
-    if mixing and not args.fix:
-        print(f"Error: {mixing}.")
-        sys.exit(1)
 
     if args.census:
         if not args.crate:

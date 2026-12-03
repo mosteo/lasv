@@ -195,3 +195,48 @@ end Q;
     assert added("function N return W;")[0] == []    # may override
     assert added("function N return Rec;")[0] == \
         [("minor", "n", "declaration_added")]
+
+
+def test_primitives_of_types_new_in_the_release_are_minor():
+    # No client can have extended a type the old version lacked
+    old = "package Q is\n   procedure X;\nend Q;\n"
+    new = old.replace("end Q;", "   type W is tagged private;\n"
+                      "   function Create return W;\n"
+                      "   type I is interface;\n"
+                      "   procedure Run (Self : I) is abstract;\n"
+                      "private\n   type W is tagged null record;\n"
+                      "end Q;")
+    changes, abstained = _changes(new, old)
+    assert not abstained
+    assert {c[0] for c in changes} == {"minor"}
+
+
+def test_task_types_and_instances():
+    for decl, expected in (
+            ("function N return W;", ("minor", [])),   # task type
+            ("function N is new G (Integer);", ("minor", [])),
+            ("function N is new G (C);", None),         # may be primitive
+            ("procedure N is new Local_G;", None)):     # local generic
+        old = TAGGED.replace("end B;", "   task type W;\n"
+                             "   generic procedure Local_G;\nend B;")
+        changes, abstained = _changes(
+            old.replace("end B;", decl + "\nend B;"), old)
+        if expected is None:
+            assert changes == [] and abstained, decl
+        else:
+            assert [c[0] for c in changes] == [expected[0]], decl
+            assert abstained == expected[1], decl
+
+
+def test_mutation_targets_exclude_types_the_spec_extends():
+    from lasv.detector import root_tagged_types  # pylint: disable=C0415
+    spec = """package S is
+   type Shape is tagged private;
+   type Circle is new Shape with private;
+   type Free is tagged null record;
+private
+   type Shape is tagged null record;
+   type Circle is new Shape with null record;
+end S;
+"""
+    assert [d.f_name.text for d, _ in root_tagged_types(spec)] == ["Free"]

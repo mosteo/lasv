@@ -154,6 +154,21 @@ Audit findings (paper/plan/code-audit.md):
       silently. Now every call goes through lasv/alr.py, which refuses
       an alr whose --version is not alr's line alone (LASV_ALR selects
       the executable), and failures raise instead of meaning "none"
+- [x] Bug hunt before vetting r1 (3 Dec 2026; /code-review over the
+      tools plus probes). Fixed: the C9 rule fired for tagged types new
+      in the release (now minor: no client can have extended them);
+      added generic instantiations naming a tagged type of OLD abstain;
+      task and protected types count as unextensible, not unknown; the
+      mutation operator picked types its spec extends itself (illegal
+      mutants in vss and utilada; the 12 pairs regenerated); alr
+      failures were cached as "external" and a failed 'alr search' gave
+      an empty run (both now fatal; no indexed crate fails); lasv_diff
+      error handling; the benchmark/study mixing guard now covers
+      --agreement, lasv_report and lasv_label; provider.zdr on every
+      OpenRouter request (ZDR no longer rests on the account setting);
+      a reply without content (reasoning used up the token limit, or a
+      filter) failed the whole release's diagnosis, redone and re-paid
+      every run: now the spec is suspect, without a retry when cut
 Found in the plan review (3 Dec 2026):
 - [x] Detector soundness: an added abstract subprogram, interface
       primitive, or function with a controlling result was ruled minor,

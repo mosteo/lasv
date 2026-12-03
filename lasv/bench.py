@@ -7,6 +7,7 @@ labels, which hold by construction.
 """
 import json
 import os
+import sys
 from collections import defaultdict
 
 from lasv import labels, report
@@ -21,20 +22,33 @@ LABEL = "label"
 REPORT_FILE = "benchmark.xlsx"
 
 
-def mixing_error(data: dict, benchmark: bool) -> str | None:
+def mixing_error(data: dict, benchmark: bool | None) -> str | None:
     """
-    Why a run cannot use this context: benchmark and study diagnoses
-    never share a lasv.yaml, since agreement, reports and labelling
-    read every crate in it.
+    Why a command cannot use this context: benchmark and study
+    diagnoses never share a lasv.yaml, since agreement, reports and
+    labelling read every crate in it. benchmark: whether the command
+    diagnoses the benchmark (True) or the study (False), or only reads
+    the context (None).
     """
     crates = set(data.get("crates") or {})
-    if benchmark and crates - {BENCH_CRATE}:
+    study, bench = crates - {BENCH_CRATE}, BENCH_CRATE in crates
+    if study and bench:
+        return "lasv.yaml mixes the benchmark and study crates"
+    if benchmark and study:
         return ("lasv.yaml holds study crates: run --benchmark in its "
                 "own folder")
-    if not benchmark and BENCH_CRATE in crates:
+    if benchmark is False and bench:
         return ("lasv.yaml holds the benchmark: run the study in its "
                 "own folder")
     return None
+
+
+def exit_if_mixed(data: dict, benchmark: bool | None) -> None:
+    """Stop the program if mixing_error has a reason."""
+    reason = mixing_error(data, benchmark)
+    if reason:
+        print(f"Error: {reason}.")
+        sys.exit(1)
 
 
 def load_index(bench_dir: str) -> list[dict]:

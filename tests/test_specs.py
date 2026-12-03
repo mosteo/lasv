@@ -1,5 +1,7 @@
 """Reading, normalization and content comparison of specs."""
 # pylint: disable=missing-function-docstring
+import json
+
 import pytest
 from conftest import write
 
@@ -282,3 +284,44 @@ def test_repaired_reply_is_recorded(tmp_path, context, monkeypatch):
     diag = context.get_diagnosis("c", "1.1.0", "x")
     assert result.status == SpecStatus.SENT and result.has_minor
     assert diag["replies_repaired"] == 1 and diag["queries"][0]["repaired"]
+
+
+def test_request_asks_for_zdr_and_empty_reply_is_none_of_an_error(
+        monkeypatch):
+    sent = {}
+
+    class Reply:     # pylint: disable=too-few-public-methods
+        """A successful HTTP reply without content."""
+        status_code = 200
+        text = ""
+
+        @staticmethod
+        def json():
+            return {"choices": [{"message": {"content": None},
+                                 "finish_reason": "length"}]}
+
+    def post(url, headers, data, timeout):  # pylint: disable=unused-argument
+        sent.update(json.loads(data))
+        return Reply()
+
+    monkeypatch.setattr(specs.llm.requests, "post", post)
+    reply, usage = specs.llm.query_model("m", "a", "b", "structured")
+    assert sent["provider"] == {"zdr": True, "require_parameters": True}
+    assert reply == "" and usage.truncated
+
+
+def test_empty_cut_reply_is_suspect_without_retry(tmp_path, context,
+                                                  monkeypatch):
+    calls = []
+
+    def fake_query(*_args):
+        calls.append(1)
+        return "", specs.llm.LlmUsage(10, 5, 0.1, finish_reason="length")
+
+    monkeypatch.setattr(specs.llm, "query_model", fake_query)
+    context.model = "some/model"
+    context.start_diagnosis("c", "1.1.0", "x")
+    old, new = _pair(tmp_path, "package A is end A;\n",
+                     "package A is X : Integer; end A;\n")
+    result = specs.compare_spec_content(context, "c", "1.1.0", "x", old, new)
+    assert result.status == SpecStatus.SUSPECT and len(calls) == 1

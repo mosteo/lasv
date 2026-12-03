@@ -303,57 +303,87 @@ def _extension(node: object) -> str | None:
     return None
 
 
-def _type_class(unit: _Unit, prefix: str, mark: str,
-                depth: int = 0) -> str:
+TAGGED = ("tagged", "derived")
+# Types clients cannot extend
+UNEXTENSIBLE_KINDS = ("TaskTypeDecl", "ProtectedTypeDecl")
+
+
+def _resolve(unit: _Unit, prefix: str, mark: str,
+             depth: int = 0) -> tuple[str, str | None]:
     """
     What a subtype mark of a profile denotes, as far as the syntax of
-    this spec tells: "tagged" or "derived" (a tagged type or interface
-    declared in the same package, derived ones possibly inheriting
-    primitives), "other" (an untagged type declared there, or a name
-    declared elsewhere), or "unknown" (another kind of local
-    declaration, or an expanded name that may denote one). Local
-    subtypes are followed to the mark they constrain.
+    this spec tells, and the key of the local type declaration it ends
+    at (None if not local). Classes: "tagged" or "derived" (a tagged
+    type or interface declared in the same package, derived ones
+    possibly inheriting primitives), "other" (an untagged or
+    unextensible type declared there, or a name declared elsewhere),
+    or "unknown" (another kind of local declaration, or an expanded
+    name that may denote one). Local subtypes are followed to the mark
+    they constrain.
     """
     mark = ACCESS_PREFIX.sub("", mark)
     if "." in mark or "'" in mark:
         last = mark.rsplit(".", 1)[-1]
         if "'" in mark or prefix + last not in unit.decls:
-            return "other"          # T'Class, or declared elsewhere
-        return "unknown"
-    entries = unit.decls.get(prefix + mark)
+            return "other", None    # T'Class, or declared elsewhere
+        return "unknown", None
+    key = prefix + mark
+    entries = unit.decls.get(key)
     if not entries:
-        return "other"
+        return "other", None
     if len(entries) == 1 and entries[0].kind == "SubtypeDecl" and \
             depth < 10:
         indication = entries[0].node.f_subtype
         if indication.f_constraint is None or \
                 type(indication.f_constraint).__name__ == \
                 "RangeConstraint":
-            return _type_class(unit, prefix, _norm(
-                indication.f_name.text), depth + 1)
-        return "unknown"
+            return _resolve(unit, prefix, _norm(indication.f_name.text),
+                            depth + 1)
+        return "unknown", None
+    if all(e.kind in UNEXTENSIBLE_KINDS for e in entries):
+        return "other", key
     if any(e.kind not in TYPE_KINDS for e in entries):
-        return "unknown"
+        return "unknown", None
     kinds = {_extension(e.node) for e in entries}
     if "private" in kinds:
         full = unit.full_views.get(mark) if not prefix else None
         # Nested packages' private parts are not read: assume derived
         kinds.add(_extension(full) if full is not None else "derived")
     if "derived" in kinds:
-        return "derived"
-    return "tagged" if "root" in kinds else "other"
+        return "derived", key
+    return ("tagged" if "root" in kinds else "other"), key
+
+
+def _extended_here(unit: _Unit) -> set[str]:
+    """Last components of the parent types of the type extensions
+    declared anywhere in the spec (visible or private part)."""
+    nodes = [e.node for entries in unit.decls.values() for e in entries]
+    nodes += list(unit.full_views.values())
+    parents = set()
+    for node in nodes:
+        tdef = getattr(node, "f_type_def", None)
+        if type(tdef).__name__ == "DerivedTypeDef":
+            name = _norm(tdef.f_subtype_indication.f_name.text)
+            parents.add(name.rsplit(".", 1)[-1])
+    return parents
 
 
 def root_tagged_types(text: str) -> list[tuple[object, bool]]:
     """
     Visible top-level tagged types and interfaces of a package spec that
-    derive from nothing, so they inherit no primitive: (declaration,
-    whether abstract). For the mutation benchmark.
+    derive from nothing, so they inherit no primitive, and that the spec
+    does not extend itself (its extensions would have to override what
+    a mutation adds): (declaration, whether abstract). For the
+    mutation benchmark.
     """
     unit = _parse(text, "unit.ads")
+    if unit is None:
+        return []
+    extended = _extended_here(unit)
     found = []
-    for key, entries in (unit.decls.items() if unit else []):
-        if "." in key or _type_class(unit, "", key) != "tagged":
+    for key, entries in unit.decls.items():
+        if "." in key or key in extended or \
+                _resolve(unit, "", key)[0] != "tagged":
             continue
         for e in entries:
             tdef = getattr(e.node, "f_type_def", None)
@@ -364,47 +394,84 @@ def root_tagged_types(text: str) -> list[tuple[object, bool]]:
     return found
 
 
-def _added_subprogram(key: str, entry: _Entry,
-                      unit: _Unit) -> str | None:
+def _was_tagged(old: _Unit, key: str) -> bool | None:
+    """Whether a local type of NEW was a tagged type in OLD: None if
+    OLD did not declare it (so no client can have extended it)."""
+    if key not in old.decls:
+        return None
+    prefix = key[:key.rfind(".") + 1]
+    return _resolve(old, prefix, key[len(prefix):])[0] in TAGGED
+
+
+def _added_subprogram(key: str, entry: _Entry, new: _Unit,
+                      old: _Unit) -> str | None:
     """
     Severity of an added subprogram ("MAJOR" or "minor"), or None to
     abstain. A new abstract primitive, or a function with a controlling
     result, must be overridden by every type extension: clients that
-    derived from the type stop compiling (RM 3.9.3).
+    derived from the type stop compiling (RM 3.9.3). Not so for a type
+    that is new in this release.
     """
     prefix = key[:key.rfind(".") + 1]
-    marks = [p[2] for p in entry.params or []]
-    result = entry.result
     abstract = entry.kind == "AbstractSubpDecl"
-    result_class = _type_class(unit, prefix, result) if result else ""
-    if not abstract and result_class in ("", "other"):
+    result = _resolve(new, prefix, entry.result) if entry.result \
+        else ("", None)
+    if not abstract and result[0] in ("", "other"):
         return "minor"
-    classes = {_type_class(unit, prefix, m) for m in marks}
-    if result:
-        classes.add(result_class)
-    if "unknown" in classes:
+    marks = [_resolve(new, prefix, p[2]) for p in entry.params or []]
+    if any(c == "unknown" for c, _ in marks + [result]):
         return None
-    controlling = classes & {"tagged", "derived"} if abstract else \
-        {result_class}
+    controlling = [m for m in marks + [result] if m[0] in TAGGED] \
+        if abstract else [result]
     if not controlling:
         return None                 # abstract, but of no tagged type
+    before = {_was_tagged(old, k) for _, k in controlling}
+    if before == {None}:
+        return "minor"              # a type new in this release
+    if False in before:
+        return None                 # the type itself changed
     if entry.text.startswith("overriding "):
         # Overrides an inherited operation, whose obligations clients
         # already had: an abstract one changes nothing, a concrete one
         # made abstract cannot be told from the syntax
         return None if abstract else "minor"
-    if "derived" in controlling and \
+    if any(c == "derived" for c, _ in controlling) and \
             not entry.text.startswith("not overriding "):
         return None                 # may override an inherited one
     return "MAJOR"
 
 
-def _rule_added(name: str, entries: list[_Entry], unit: _Unit,
-                result: Detection) -> None:
+def _added_instance(key: str, entry: _Entry, new: _Unit,
+                    old: _Unit) -> str | None:
+    """
+    Severity of an added generic subprogram instantiation, or None to
+    abstain: its profile is not in the syntax, so it may be a primitive
+    of a tagged type of OLD that it names, or of one that a local
+    generic names.
+    """
+    prefix = key[:key.rfind(".") + 1]
+    generic = _norm(entry.node.f_generic_subp_name.text)
+    if prefix + generic in new.decls:
+        return None
+    for word in set(re.findall(r"[a-z_][a-z0-9_]*", entry.text)):
+        cls, local = _resolve(new, prefix, word)
+        if cls in TAGGED and _was_tagged(old, local or "") is not None:
+            return None
+    return "minor"
+
+
+def _rule_added(name: str, entries: list[_Entry], new: _Unit,
+                old: _Unit, result: Detection) -> None:
     """Rules for a visible declaration added under a new name."""
     line, col = _pos(entries[0])
-    verdicts = {_added_subprogram(name, e, unit) if e.params is not None
-                else "minor" for e in entries}
+    verdicts = set()
+    for e in entries:
+        if e.params is not None:
+            verdicts.add(_added_subprogram(name, e, new, old))
+        elif e.kind == "GenericSubpInstantiation":
+            verdicts.add(_added_instance(name, e, new, old))
+        else:
+            verdicts.add("minor")
     if None in verdicts:
         result.abstained.append(
             f"{name}: added primitive may need overriding")
@@ -460,7 +527,7 @@ def detect(old_text: str, new_text: str,
                 "Visible declaration removed"))
             continue
         if not o_list:
-            _rule_added(name, n_list, new, result)
+            _rule_added(name, n_list, new, old, result)
             continue
         o_texts = sorted(e.text for e in o_list)
         n_texts = sorted(e.text for e in n_list)

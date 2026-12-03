@@ -25,7 +25,7 @@ import sys
 
 import yaml
 
-from lasv import alr, labels, report
+from lasv import bench, labels, report
 from lasv.context import YAML_LOADER
 
 
@@ -59,6 +59,7 @@ def main() -> None:
     args = parser.parse_args()
 
     data = load_context(args.context)
+    bench.exit_if_mixed(data, None)
     if args.command == "sample":
         params = {"size": args.size, "calibration": args.calibration,
                   "seed": args.seed, "per_crate": args.per_crate,
@@ -81,4 +82,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    alr.main_guard(main)
+    main()

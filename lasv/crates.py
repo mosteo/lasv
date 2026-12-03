@@ -38,24 +38,18 @@ def list_crate(context: 'LasvContext', crate_name: str) -> None:
         print(f"Crate {crate_name} already listed in context.")
         return
 
-    try:
-        show_info = releases.show_release(crate_name)
-        if show_info is None:
-            # alr prints nothing (exit 0) for crates defined only
-            # externally
-            is_external = True
-        else:
-            is_binary = origin_is_binary(show_info.get('origin'))
-            # The newest version, as 'last_version'
-            crate_entry['last_version'] = show_info.get('version')
-    except alr.AlrFailed as e:
-        if e.output.strip() == '' or 'external' in e.output:
-            is_external = True
-        else:
-            print(f"Error checking crate {crate_name}: {e}")
-    finally:
-        crate_entry['binary'] = is_binary
-        crate_entry['external'] = is_external
+    # A failure raises: caching it as "external" would drop the crate
+    # from the population silently (no indexed crate fails, 3 Dec 2026)
+    show_info = releases.show_release(crate_name)
+    if show_info is None:
+        # alr prints nothing (exit 0) for crates defined only externally
+        is_external = True
+    else:
+        is_binary = origin_is_binary(show_info.get('origin'))
+        # The newest version, as 'last_version'
+        crate_entry['last_version'] = show_info.get('version')
+    crate_entry['binary'] = is_binary
+    crate_entry['external'] = is_external
 
     # Initialize 'crates' dict if it doesn't exist
     if 'crates' not in context.data:
@@ -75,16 +69,11 @@ def list_crates(context: 'LasvContext') -> None:
         print("Crates already listed in context.")
         return
 
-    try:
-        crates_info = alr.run_json(["--format", "search", "--crates"])
-        if not isinstance(crates_info, list):
-            raise alr.AlrError(f"alr search: unexpected {crates_info!r:.200}")
-        print(f"Listed {len(crates_info)} crates using alr.")
-
-    except alr.AlrFailed as e:
-        print(f"Error listing crates: {e}")
-        context.data['crates'] = {}
-        return
+    # A failure raises: an empty population must not pass for a run
+    crates_info = alr.run_json(["--format", "search", "--crates"])
+    if not isinstance(crates_info, list):
+        raise alr.AlrError(f"alr search: unexpected {crates_info!r:.200}")
+    print(f"Listed {len(crates_info)} crates using alr.")
 
     # Initialize crates dict in context
     context.data['crates'] = {}

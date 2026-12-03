@@ -467,6 +467,13 @@ def _ask_model(context: LasvContext, crate: str, version: str,
         total_cost = context.record_query(crate, version, analyzer,
                                           os.path.basename(path2), usage,
                                           response)
+        if not response.strip() and usage.finish_reason != "stop":
+            # Cut or filtered before any answer: asking again the same
+            # way would not help
+            print(colors.yellow(f"         Empty reply for "
+                                f"{_short_name(path2)} (finish reason "
+                                f"{usage.finish_reason})"))
+            return SpecComparisonResult(False, False, SpecStatus.SUSPECT)
         cost_text = ("instant cost: N/A" if usage.cost is None
                      else f"instant cost: ${usage.cost:.5f}")
         total_text = ("accumulated cost: N/A" if total_cost is None

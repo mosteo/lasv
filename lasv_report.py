@@ -23,7 +23,7 @@ import sys
 
 import yaml
 
-from lasv import alr, report, vetting
+from lasv import alr, bench, report, vetting
 from lasv.context import YAML_LOADER
 
 
@@ -45,6 +45,7 @@ def main() -> None:
         sys.exit(1)
     with open(args.context, encoding="utf-8") as f:
         data = yaml.load(f, Loader=YAML_LOADER) or {}
+    bench.exit_if_mixed(data, None)
     pairs = report.collect(data, args.crates or None)
     os.makedirs(args.out, exist_ok=True)
     pages = report.write_diff_pages(pairs, args.out)
